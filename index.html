@@ -569,8 +569,8 @@ function audio() {
   if (ac.state === 'suspended') ac.resume();
   return ac;
 }
-function tone(freq, dur, at, vol) {
-  if (!S.sound) return;
+function tone(freq, dur, at, vol, force) {
+  if (!S.sound && !force) return null;
   const a = audio(), t = at === undefined ? a.currentTime : a.currentTime + at;
   const o = a.createOscillator(), gain = a.createGain();
   o.type = 'square'; o.frequency.value = freq;
@@ -578,6 +578,23 @@ function tone(freq, dur, at, vol) {
   gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(gain); gain.connect(a.destination);
   o.start(t); o.stop(t + dur + 0.02);
+  return o;
+}
+
+/** 播一串 [頻率, 秒]（頻率 0 = 休止符），回傳總長度（毫秒）；stopSeq() 可中途停止 */
+let seqOscs = [];
+function playSeq(list, force) {
+  stopSeq();
+  let t = 0;
+  for (const [f, d] of list) {
+    if (f) { const o = tone(f, d * 0.9, t, 0.06, force); if (o) seqOscs.push(o); }
+    t += d;
+  }
+  return t * 1000;
+}
+function stopSeq() {
+  for (const o of seqOscs) { try { o.stop(); } catch (e) {} }
+  seqOscs = [];
 }
 function beep()  { tone(1200, 0.035, 0, 0.05); }
 function blip()  { tone(880, 0.05, 0, 0.05); }
@@ -603,7 +620,7 @@ const S = {
   menuIdx: 0, listIdx: 0,
   dial: '',
   carrier: 'NOKIA',
-  signal: 4, battery: 94,
+  signal: 4, battery: 94, charging: false, wifi: navigator.onLine !== false,
   toast: null, toastUntil: 0
 };
 
@@ -615,9 +632,11 @@ const MENU = [
   { id: 'clock',    label: 'Clock',      icon: ['0011100','0100010','1001001','1001111','1000001','0100010','0011100'] },
   { id: 'calc',     label: 'Calculator', icon: ['1111111','1000001','1011101','1000001','1010101','1010101','1111111'] },
   { id: 'torch',    label: 'Torch',      icon: ['0001000','0101010','0011100','0011100','0001000','0001000','0001000'] },
+  { id: 'composer', label: 'Composer',   icon: ['0001100','0001010','0001001','0001000','0111000','1111000','0110000'] },
   { id: 'settings', label: 'Settings',   icon: ['0010100','1111111','0111110','1101011','0111110','1111111','0010100'] }
 ];
 
+const BOLT = ['0011','0110','1100','1111','0011','0110','1100'];
 const WIFI = ['0111110','1000001','0011100','0100010','0001000'];
 
 const CARRIERS = ['NOKIA', 'CHUNGHWA', 'DOCOMO', 'NTT', 'SOFTBANK'];
@@ -658,9 +677,38 @@ const Native = (() => {
     call: number => p.call({ number }),
     sms: (to, body) => p.sendSMS({ to, body }).then(r => r.result),
     battery: () => p.getBattery(),
-    tap: () => { if (p) p.tap().catch(() => {}); }
+    network: () => p.getNetwork(),
+    // style：light（按鍵）、medium、heavy、success、warning、error
+    tap: style => { if (p) p.tap({ style: style || 'light' }).catch(() => {}); },
+    // 本機通知：App 在背景時鬧鐘、倒數計時才會響；在前景時由網頁自己響鈴
+    schedule: opts => p ? p.schedule(opts) : Promise.resolve(),
+    cancel: id => p ? p.cancel({ id }).catch(() => {}) : Promise.resolve()
   };
 })();
+
+// App 裡的通話紀錄只記「從這個 App 撥出去的電話」（iOS 不讓 App 讀系統通話紀錄）
+const CALLS_KEY = 'n1280.calls';
+if (Native.on) {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(CALLS_KEY) || '[]'); } catch (e) {}
+  CALLLOG.splice(0, CALLLOG.length, ...saved);
+}
+function logCall(name, num) {
+  CALLLOG.unshift({ t: 'out', name, num, at: Date.now() });
+  if (CALLLOG.length > 30) CALLLOG.length = 30;
+  try { localStorage.setItem(CALLS_KEY, JSON.stringify(CALLLOG)); } catch (e) {}
+}
+/** 今天 → 14:05，昨天 → Yest.，一週內 → Mon，更早 → 12/3 */
+function whenStr(c) {
+  if (c.when) return c.when;                 // 示範資料
+  const d = new Date(c.at), now = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (diff === 1) return 'Yest.';
+  if (diff < 7) return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  return (d.getMonth() + 1) + '/' + d.getDate();
+}
 
 // App 裡不用示範聯絡人，免得真的撥給假號碼；進 Contacts 時才讀手機通訊錄
 let contactsState = 'demo';                // demo | loading | ok | denied
@@ -676,8 +724,13 @@ function loadContacts() {
 }
 
 function pollBattery() {
-  Native.battery().then(b => { if (b.level >= 0) S.battery = b.level; }).catch(() => {});
+  if (!Native.on) return;
+  Native.battery().then(b => { if (b.level >= 0) S.battery = b.level; S.charging = !!b.charging; }).catch(() => {});
+  Native.network().then(n => { S.wifi = !!n.wifi; }).catch(() => {});
 }
+// 網頁版只知道有沒有網路，有就當成 Wi-Fi 顯示
+window.addEventListener('online',  () => { if (!Native.on) S.wifi = true; });
+window.addEventListener('offline', () => { if (!Native.on) S.wifi = false; });
 
 /* =========================================================================
  * 4. 共用畫面元件
@@ -693,11 +746,12 @@ function statusBar() {
     if (i < S.signal) rect(4 + i * 3, 8 - h, 2, h);
     else rect(4 + i * 3, 7, 2, 1);
   }
-  bitmap(WIFI, 96, 1);                       // Wi-Fi
+  if (S.wifi) bitmap(WIFI, 96, 1);           // Wi-Fi（沒連上 Wi-Fi 就不顯示）
   const pct = String(Math.min(99, S.battery));
   box(107, 0, 16, 9);                        // 電池外框
   rect(123, 3, 2, 3);                        // 電池正極
-  text(pct, 109, 1);
+  if (S.charging && ((Date.now() / 800) | 0) % 2) bitmap(BOLT, 113, 1);   // 充電中：閃電與百分比交替
+  else text(pct, 109, 1);
 }
 
 /** 首頁的三個軟鍵；一般畫面只用左右兩個 */
@@ -709,7 +763,11 @@ function softBar(l, c, r) {
 }
 function softBar2(l, r) { softBar(l, null, r); }
 
-function titleBar(t) { ctext(t, 11); invert(0, 10, W, 10); }
+function titleBar(t) {
+  // 中文字身 11px，比 5x7 高，標題列加高到 12px 才裝得下
+  if (CJK.ready && [...t].some(ch => !GLYPHS[ch])) { ctext(t, 12); invert(0, 9, W, 12); }
+  else { ctext(t, 11); invert(0, 10, W, 10); }
+}
 
 function listView(items, idx, top, rows, lh) {
   lh = lh || LH;
@@ -721,7 +779,9 @@ function listView(items, idx, top, rows, lh) {
     const y = top + i * lh;
     let x = 3;
     if (it.icon) { bitmap(it.icon, 3, y + pad); x = 13; }
-    text(fit(it.label, W - x - 7), x, y + pad);
+    const rw = it.right ? tw(it.right) + 4 : 0;
+    text(fit(it.label, W - x - 7 - rw), x, y + pad);
+    if (it.right) text(it.right, W - 6 - tw(it.right), y + pad);
     if (start + i === idx) invert(0, y, W - 4, lh);
   }
   if (items.length > rows) {
@@ -819,21 +879,53 @@ const Typer = {
 /* =========================================================================
  * 6. Snake
  * ========================================================================= */
+/** 地圖：wrap = 穿過邊界會從另一邊出來；walls = 內部牆壁 [x, y]；row = 起始列 */
+function wallLine(x0, y0, x1, y1) {
+  const out = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([x, y]);
+  return out;
+}
+const MAZES = [
+  { name: 'Classic',  wrap: false, row: 14, walls: [] },
+  { name: 'No walls', wrap: true,  row: 14, walls: [] },
+  { name: 'Cross',    wrap: false, row: 4,  walls: [...wallLine(8, 14, 33, 14), ...wallLine(21, 5, 21, 23)] },
+  { name: 'Tunnel',   wrap: true,  row: 4,  walls: [...wallLine(6, 9, 35, 9), ...wallLine(6, 19, 35, 19)] }
+];
+for (const m of MAZES) m.set = new Set(m.walls.map(w => w[0] + ',' + w[1]));
+const SPEEDS = [180, 150, 120, 95, 75];          // 第 1–5 級的起始間隔（毫秒）
+
 const Snake = {
   CELL: 3, X0: 1, Y0: 12, COLS: 42, ROWS: 29,
   body: [], dir: [1, 0], next: [1, 0], food: null,
-  score: 0, best: Number(localStorage.getItem('n1280.snake') || 0),
+  maze: 0, speed: 3, score: 0, best: 0,
   state: 'ready', acc: 0, step: 140,
+  bestKey() { return this.maze === 0 ? 'n1280.snake' : 'n1280.snake.' + this.maze; },
+  load() {
+    try {
+      const c = JSON.parse(localStorage.getItem('n1280.snake.cfg') || '{}');
+      if (c.maze >= 0 && c.maze < MAZES.length) this.maze = c.maze;
+      if (c.speed >= 1 && c.speed <= SPEEDS.length) this.speed = c.speed;
+    } catch (e) {}
+    this.best = Number(localStorage.getItem(this.bestKey()) || 0);
+  },
+  pick(dMaze, dSpeed) {
+    this.maze = (this.maze + dMaze + MAZES.length) % MAZES.length;
+    this.speed = Math.min(SPEEDS.length, Math.max(1, this.speed + dSpeed));
+    try { localStorage.setItem('n1280.snake.cfg', JSON.stringify({ maze: this.maze, speed: this.speed })); } catch (e) {}
+    this.best = Number(localStorage.getItem(this.bestKey()) || 0);
+  },
+  blocked(x, y) { return MAZES[this.maze].set.has(x + ',' + y); },
   start() {
-    this.body = [[8, 14], [7, 14], [6, 14]];
+    const r = MAZES[this.maze].row;
+    this.body = [[8, r], [7, r], [6, r]];
     this.dir = [1, 0]; this.next = [1, 0];
-    this.score = 0; this.step = 140; this.acc = 0;
+    this.score = 0; this.step = SPEEDS[this.speed - 1]; this.acc = 0;
     this.state = 'run'; this.place();
   },
   place() {
     let p;
     do { p = [1 + ((Math.random() * (this.COLS - 2)) | 0), 1 + ((Math.random() * (this.ROWS - 2)) | 0)]; }
-    while (this.body.some(b => b[0] === p[0] && b[1] === p[1]));
+    while (this.blocked(p[0], p[1]) || this.body.some(b => b[0] === p[0] && b[1] === p[1]));
     this.food = p;
   },
   tick(dt) {
@@ -843,29 +935,45 @@ const Snake = {
       this.acc -= this.step;
       this.dir = this.next;
       const h = [this.body[0][0] + this.dir[0], this.body[0][1] + this.dir[1]];
+      if (MAZES[this.maze].wrap) {
+        h[0] = (h[0] + this.COLS) % this.COLS;
+        h[1] = (h[1] + this.ROWS) % this.ROWS;
+      }
       if (h[0] < 0 || h[1] < 0 || h[0] >= this.COLS || h[1] >= this.ROWS ||
-          this.body.some(b => b[0] === h[0] && b[1] === h[1])) {
-        this.state = 'over'; error();
-        if (this.score > this.best) { this.best = this.score; localStorage.setItem('n1280.snake', this.best); }
+          this.blocked(h[0], h[1]) || this.body.some(b => b[0] === h[0] && b[1] === h[1])) {
+        this.state = 'over'; error(); Native.tap('error');
+        if (this.score > this.best) { this.best = this.score; localStorage.setItem(this.bestKey(), this.best); }
         return;
       }
       this.body.unshift(h);
       if (h[0] === this.food[0] && h[1] === this.food[1]) {
-        this.score += 10; blip(); this.place();
-        this.step = Math.max(60, this.step - 4);
+        this.score += 5 + this.speed * 2; blip(); Native.tap('medium'); this.place();
+        this.step = Math.max(45, this.step - 4);
       } else this.body.pop();
     }
   },
   turn(d) { if (!(d[0] === -this.dir[0] && d[1] === -this.dir[1])) this.next = d; },
   draw() {
     if (this.state === 'ready') {
-      ctext('SNAKE', 26, 2);
-      ctext('High ' + this.best, 52);
-      ctext('Press OK', 68);
+      ctext('SNAKE', 13, 2);
+      ctext('< ' + MAZES[this.maze].name + ' >', 36);
+      ctext('Speed ' + this.speed + ' (up/down)', 48);
+      ctext('High ' + this.best, 62);
+      ctext('Press OK', 78);
       return;
     }
-    const C = this.CELL;
-    box(this.X0 - 1, this.Y0 - 1, this.COLS * C + 2, this.ROWS * C + 2);
+    const C = this.CELL, bw = this.COLS * C + 2, bh = this.ROWS * C + 2;
+    if (MAZES[this.maze].wrap) {                 // 可穿越的邊界畫成虛線
+      for (let x = 0; x < bw; x += 2) { rect(this.X0 - 1 + x, this.Y0 - 1, 1, 1); rect(this.X0 - 1 + x, this.Y0 - 2 + bh, 1, 1); }
+      for (let y = 0; y < bh; y += 2) { rect(this.X0 - 1, this.Y0 - 1 + y, 1, 1); rect(this.X0 - 2 + bw, this.Y0 - 1 + y, 1, 1); }
+    } else box(this.X0 - 1, this.Y0 - 1, bw, bh);
+    for (const w of MAZES[this.maze].walls) {    // 牆壁畫成網格，跟蛇身區分
+      rect(this.X0 + w[0] * C, this.Y0 + w[1] * C, 1, 1);
+      rect(this.X0 + w[0] * C + 2, this.Y0 + w[1] * C, 1, 1);
+      rect(this.X0 + w[0] * C + 1, this.Y0 + w[1] * C + 1, 1, 1);
+      rect(this.X0 + w[0] * C, this.Y0 + w[1] * C + 2, 1, 1);
+      rect(this.X0 + w[0] * C + 2, this.Y0 + w[1] * C + 2, 1, 1);
+    }
     for (const b of this.body) rect(this.X0 + b[0] * C, this.Y0 + b[1] * C, C, C);
     if (this.food) {
       const f = this.food;
@@ -882,6 +990,7 @@ const Snake = {
     }
   }
 };
+Snake.load();
 
 /* =========================================================================
  * 7. 計算機
@@ -920,6 +1029,7 @@ const Calc = {
 /* =========================================================================
  * 8. 各畫面
  * ========================================================================= */
+let composeNum = '';           // 寫簡訊的收件人號碼（從聯絡人進來才有）
 let composeTarget = '', viewMsg = 0, viewContact = 0, callStart = 0, callWho = '';
 
 /** 首頁那條右側斜切的黑色時間帶 */
@@ -932,6 +1042,138 @@ function clockRibbon(timeStr) {
   }
   text(timeStr, W - 6 - tw(timeStr, 2), TOP + 2, 2, true);   // XOR -> 白字
 }
+
+/* =========================================================================
+ * 時鐘工具：鬧鐘、碼錶、倒數計時、響鈴、鈴聲編曲器
+ * ========================================================================= */
+const pad2 = n => String(n).padStart(2, '0');
+/** 毫秒 → mm:ss（超過一小時 h:mm:ss），tenths 時加上 .十分之一秒 */
+function fmtMs(ms, tenths) {
+  const t = Math.floor(ms / 1000), h = (t / 3600) | 0, m = ((t % 3600) / 60) | 0, sec = t % 60;
+  let out = (h ? h + ':' + pad2(m) : pad2(m)) + ':' + pad2(sec);
+  if (tenths) out += '.' + (((ms % 1000) / 100) | 0);
+  return out;
+}
+
+const Alarm = {
+  h: 7, m: 0, on: false, snoozeAt: 0, firedKey: '',
+  hm() { return pad2(this.h) + ':' + pad2(this.m); },
+  load() {
+    try {
+      const a = JSON.parse(localStorage.getItem('n1280.alarm') || 'null');
+      if (a) { this.h = a.h; this.m = a.m; this.on = !!a.on; }
+    } catch (e) {}
+  },
+  set(h, m, on) {
+    this.h = h; this.m = m; this.on = on; this.snoozeAt = 0;
+    try { localStorage.setItem('n1280.alarm', JSON.stringify({ h, m, on })); } catch (e) {}
+    Native.cancel('snooze');
+    if (on) Native.schedule({ id: 'alarm', hour: h, minute: m, repeats: true, title: 'Alarm', body: this.hm() })
+              .catch(() => { error(); toast('Allow notifications'); });
+    else Native.cancel('alarm');
+  },
+  snooze() {
+    this.snoozeAt = Date.now() + 5 * 60000;
+    Native.schedule({ id: 'snooze', seconds: 300, title: 'Alarm', body: 'Snooze' }).catch(() => {});
+  },
+  check(now) {
+    if (this.snoozeAt && now.getTime() >= this.snoozeAt) { this.snoozeAt = 0; Ring.start('alarm'); return; }
+    if (!this.on || now.getHours() !== this.h || now.getMinutes() !== this.m) return;
+    const key = now.toDateString() + ' ' + this.hm();
+    if (this.firedKey !== key) { this.firedKey = key; Ring.start('alarm'); }
+  }
+};
+
+const Stopwatch = {
+  run: false, t0: 0, acc: 0, laps: [],
+  elapsed() { return this.acc + (this.run ? Date.now() - this.t0 : 0); },
+  toggle() {
+    if (this.run) { this.acc += Date.now() - this.t0; this.run = false; }
+    else { this.t0 = Date.now(); this.run = true; }
+  },
+  reset() { this.acc = 0; this.laps = []; }
+};
+
+const Timer = {
+  digits: '', left: 0, endAt: 0,             // 輸入中的數字／暫停時剩下的毫秒／執行中的結束時間
+  remaining() {
+    if (this.endAt) return Math.max(0, Math.ceil((this.endAt - Date.now()) / 1000) * 1000);
+    if (this.left) return this.left;
+    const d = this.digits.padStart(4, '0');
+    return (+d.slice(0, 2) * 60 + +d.slice(2)) * 1000;
+  },
+  digit(k) {
+    if (this.left) { this.left = 0; this.digits = ''; }
+    if (this.digits.length < 4 && !(this.digits === '' && k === '0')) this.digits += k;
+  },
+  start() {
+    const ms = this.remaining();
+    this.endAt = Date.now() + ms; this.left = 0;
+    Native.schedule({ id: 'timer', seconds: ms / 1000, title: 'Timer', body: "Time's up!" })
+          .catch(() => toast('Allow notifications'));
+  },
+  pause() { this.left = this.remaining(); this.endAt = 0; Native.cancel('timer'); },
+  clear() { this.digits = ''; this.left = 0; },
+  check(now) {
+    if (this.endAt && now.getTime() >= this.endAt) {
+      this.endAt = 0; this.left = 0; this.digits = '';
+      Ring.start('timer');
+    }
+  }
+};
+
+/** 響鈴：有自己編的鈴聲就播它，沒有就播預設的嗶聲；響 60 秒自動停 */
+const RING_BEEPS = [[1568, .09], [0, .06], [1568, .09], [0, .06], [1568, .09], [0, .06], [1568, .09], [0, .18],
+                    [2093, .09], [0, .06], [2093, .09], [0, .06], [2093, .09], [0, .06], [2093, .09]];
+const Ring = {
+  kind: '', since: 0, next: 0,
+  start(kind) {
+    if (!S.power) { S.power = true; S.scr = 'idle'; S.stack.length = 0; }
+    if (S.scr === 'bootscr') { S.scr = 'idle'; S.stack.length = 0; }
+    if (S.scr === 'torch') SCR.torch.leave();
+    this.kind = kind;
+    if (S.scr === 'ringing') return;
+    this.since = Date.now(); this.next = 0;
+    S.stack.push(S.scr); S.scr = 'ringing';
+  },
+  tick(now) {
+    if (S.scr !== 'ringing') return;
+    if (now - this.since > 60000) { this.stop(); return; }
+    if (now >= this.next) {
+      const seq = Composer.notes.length ? Composer.seq() : RING_BEEPS;
+      this.next = now + playSeq(seq, true) + 700;
+      Native.tap('heavy');
+    }
+  },
+  stop() {
+    stopSeq();
+    if (this.kind === 'timer') Native.cancel('timer');
+    if (S.scr === 'ringing') back();
+  }
+};
+
+/** 鈴聲編曲器。音符記法：時值 + (#) + 音名 + 八度，例如 4c2、8#f1、2-（休止符） */
+const NOTE_SEMI = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+const Composer = {
+  notes: [], until: 0,
+  load() {
+    try { this.notes = JSON.parse(localStorage.getItem('n1280.tone') || '[]'); } catch (e) { this.notes = []; }
+  },
+  save() { try { localStorage.setItem('n1280.tone', JSON.stringify(this.notes)); } catch (e) {} },
+  last() { return this.notes[this.notes.length - 1]; },
+  freq(n) { return n.k === '-' ? 0 : 261.63 * Math.pow(2, (n.o - 1) + (NOTE_SEMI[n.k] + (n.s ? 1 : 0)) / 12); },
+  preview(n) { if (n && n.k !== '-') tone(this.freq(n), Math.min(.4, 2 / n.d), 0, 0.06); },
+  add(k) {
+    const l = this.last();
+    const n = { k, s: false, o: l ? l.o : 2, d: l ? l.d : 4 };
+    this.notes.push(n); this.save(); this.preview(n);
+  },
+  token(n) { return n.d + (n.s ? '#' : '') + n.k + (n.k === '-' ? '' : n.o); },
+  seq() { return this.notes.map(n => [this.freq(n), 2 / n.d]); },   // 每分鐘 120 拍：全音符 2 秒
+  playing() { return Date.now() < this.until; },
+  play() { this.until = Date.now() + playSeq(this.seq()); },
+  stop() { stopSeq(); this.until = 0; }
+};
 
 const SCR = {
 
@@ -956,7 +1198,7 @@ const SCR = {
       if (k === 'soft2') { if (S.dial) { S.dial = S.dial.slice(0, -1); } else go('settings'); return; }
       if (k === 'clear') { if (S.dial) S.dial = S.dial.slice(0, -1); return; }
       if (k === 'ok')    { if (S.dial) doCall(S.dial, S.dial); else { S.menuIdx = 0; go('menu'); } return; }
-      if (k === 'call')  { doCall(S.dial || CALLLOG[0].name, S.dial); return; }
+      if (k === 'call')  { if (S.dial) doCall(S.dial, S.dial); else go('calllog'); return; }
       if (k === 'up')    { go('torch'); return; }
       if (k === 'down')  { go('contacts'); return; }
     }
@@ -972,7 +1214,7 @@ const SCR = {
     key(k) {
       if (k === 'up')   { S.menuIdx = (S.menuIdx + MENU.length - 1) % MENU.length; beep(); }
       if (k === 'down') { S.menuIdx = (S.menuIdx + 1) % MENU.length; beep(); }
-      if (/^[1-8]$/.test(k)) { S.menuIdx = +k - 1; k = 'ok'; }
+      if (/^[1-9]$/.test(k) && +k <= MENU.length) { S.menuIdx = +k - 1; k = 'ok'; }
       if (k === 'ok' || k === 'soft1' || k === 'call') { blip(); go(MENU[S.menuIdx].id); }
       if (k === 'soft2' || k === 'clear' || k === 'end') back();
     }
@@ -990,7 +1232,7 @@ const SCR = {
       if (k === 'ok' || k === 'soft1') {
         blip();
         if (S.listIdx === 0) go('inbox');
-        else { Typer.reset(''); composeTarget = ''; go('compose'); }
+        else { Typer.reset(''); composeTarget = ''; composeNum = ''; go('compose'); }
       }
       if (k === 'soft2' || k === 'clear' || k === 'end') back();
     }
@@ -1026,7 +1268,12 @@ const SCR = {
       const lines = wrap(MESSAGES[viewMsg].body, COLS);
       if (k === 'down' && this.scroll < lines.length - 8) { this.scroll++; beep(); }
       if (k === 'up' && this.scroll > 0) { this.scroll--; beep(); }
-      if (k === 'soft1' || k === 'ok') { Typer.reset(''); composeTarget = MESSAGES[viewMsg].from; blip(); go('compose'); }
+      if (k === 'soft1' || k === 'ok') {
+        Typer.reset(''); composeTarget = MESSAGES[viewMsg].from;
+        const c = CONTACTS.find(c => c.name === composeTarget);
+        composeNum = c ? c.num : '';
+        blip(); go('compose');
+      }
       if (k === 'soft2' || k === 'clear') back();
       if (k === 'end') home();
     }
@@ -1052,14 +1299,13 @@ const SCR = {
         blip();
         if (Native.on) {
           // 打開 iOS 的簡訊視窗，內容先填好，由使用者自己按傳送
-          const c = CONTACTS.find(c => c.name === composeTarget);
-          Native.sms(c ? c.num : '', Typer.text).then(r => {
-            if (r === 'sent') { toast('Message sent'); Typer.reset(''); setTimeout(back, 900); }
+          Native.sms(composeNum, Typer.text).then(r => {
+            if (r === 'sent') { toast('Message sent'); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900); }
             else if (r === 'failed') { error(); toast('Send failed'); }
           }).catch(() => { error(); toast('Cannot send'); });
           return;
         }
-        toast('Message sent'); Typer.reset(''); setTimeout(back, 900);
+        toast('Message sent'); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900);
         return;
       }
       if (k === 'end') home();
@@ -1100,11 +1346,33 @@ const SCR = {
       const sc = tw(c.name, 2) <= W - 4 ? 2 : 1;
       ctext(fit(c.name, W - 4, sc), 34, sc);
       ctext(fit(c.num, W - 4), 60);
-      softBar2('Call', 'Back');
+      softBar2('Options', 'Back');
     },
     key(k) {
       const c = CONTACTS[viewContact];
-      if (c && (k === 'soft1' || k === 'ok' || k === 'call')) doCall(c.name, c.num);
+      if (c && k === 'call') doCall(c.name, c.num);
+      if (c && (k === 'soft1' || k === 'ok')) { blip(); go('contactopts'); }
+      if (k === 'soft2' || k === 'clear') back();
+      if (k === 'end') home();
+    }
+  },
+
+  contactopts: {
+    draw() {
+      const c = CONTACTS[viewContact];
+      if (!c) { back(); return; }
+      titleBar(fit(c.name, W - 6));
+      listView([{ label: 'Call' }, { label: 'Send message' }], S.listIdx, 23, 2, LH_CJK);
+      softBar2('Select', 'Back');
+    },
+    key(k) {
+      const c = CONTACTS[viewContact];
+      if (k === 'up' || k === 'down') { S.listIdx = 1 - S.listIdx; beep(); }
+      if (c && (k === 'ok' || k === 'soft1')) {
+        if (S.listIdx === 0) { back(); doCall(c.name, c.num); }
+        else { blip(); Typer.reset(''); composeTarget = c.name; composeNum = c.num; S.scr = 'compose'; }
+      }
+      if (c && k === 'call') { back(); doCall(c.name, c.num); }
       if (k === 'soft2' || k === 'clear') back();
       if (k === 'end') home();
     }
@@ -1115,15 +1383,19 @@ const SCR = {
     draw() {
       titleBar('Call log');
       const marks = { out: '>', in: '<', missed: '!' };
-      listView(CALLLOG.map(c => ({ label: marks[c.t] + ' ' + c.name + '  ' + c.when })), S.listIdx, 23, 8);
-      softBar2('Call', 'Back');
+      if (CALLLOG.length)
+        listView(CALLLOG.map(c => ({ label: marks[c.t] + ' ' + c.name, right: whenStr(c) })),
+                 S.listIdx, 23, 6, LH_CJK);
+      else ctext('No calls', 50);
+      softBar2(CALLLOG.length ? 'Call' : '', 'Back');
     },
     key(k) {
+      if (k === 'soft2' || k === 'clear') { back(); return; }
+      if (k === 'end') { home(); return; }
+      if (!CALLLOG.length) return;
       if (k === 'up')   { S.listIdx = (S.listIdx + CALLLOG.length - 1) % CALLLOG.length; beep(); }
       if (k === 'down') { S.listIdx = (S.listIdx + 1) % CALLLOG.length; beep(); }
-      if (k === 'ok' || k === 'soft1' || k === 'call') doCall(CALLLOG[S.listIdx].name);
-      if (k === 'soft2' || k === 'clear') back();
-      if (k === 'end') home();
+      if (k === 'ok' || k === 'soft1' || k === 'call') { const c = CALLLOG[S.listIdx]; doCall(c.name, c.num); }
     }
   },
 
@@ -1159,6 +1431,12 @@ const SCR = {
         if (k === 'end') home();
         return;
       }
+      if (Snake.state === 'ready') {             // 準備畫面：左右選地圖、上下選速度
+        if (k === 'left' || k === '4')  { Snake.pick(-1, 0); beep(); return; }
+        if (k === 'right' || k === '6') { Snake.pick(1, 0); beep(); return; }
+        if (k === 'up' || k === '2')    { Snake.pick(0, 1); beep(); return; }
+        if (k === 'down' || k === '8')  { Snake.pick(0, -1); beep(); return; }
+      }
       if (k === 'ok' || k === 'soft1' || k === '5') { Snake.start(); blip(); return; }
       if (k === 'soft2' || k === 'clear') back();
       if (k === 'end') home();
@@ -1167,6 +1445,30 @@ const SCR = {
 
   /* ---- 時鐘 ---- */
   clock: {
+    items() {
+      return [
+        { label: 'Clock' },
+        { label: 'Alarm', right: Alarm.on ? Alarm.hm() : 'Off' },
+        { label: 'Stopwatch', right: Stopwatch.run ? 'Run' : '' },
+        { label: 'Timer', right: Timer.endAt ? 'Run' : '' }
+      ];
+    },
+    draw() {
+      titleBar('Clock');
+      listView(this.items(), S.listIdx, 23, 4, LH_CJK);
+      softBar2('Select', 'Back');
+    },
+    key(k) {
+      if (k === 'up')   { S.listIdx = (S.listIdx + 3) % 4; beep(); }
+      if (k === 'down') { S.listIdx = (S.listIdx + 1) % 4; beep(); }
+      if (/^[1-4]$/.test(k)) { S.listIdx = +k - 1; k = 'ok'; }
+      if (k === 'ok' || k === 'soft1') { blip(); go(['clockview', 'alarm', 'stopwatch', 'timer'][S.listIdx]); }
+      if (k === 'soft2' || k === 'clear') back();
+      if (k === 'end') home();
+    }
+  },
+
+  clockview: {
     draw() {
       titleBar('Clock');
       ctext(clock2(), 40, 2);
@@ -1174,6 +1476,115 @@ const SCR = {
       softBar2('', 'Back');
     },
     key(k) { if (k === 'soft2' || k === 'clear' || k === 'ok') back(); if (k === 'end') home(); }
+  },
+
+  /* 鬧鐘：輸入四個數字設定時間（0730），OK 開關 */
+  alarm: {
+    entry: '',
+    enter() { this.entry = ''; },
+    draw() {
+      titleBar('Alarm');
+      if (this.entry) {
+        const e = (this.entry + '----').slice(0, 4);
+        ctext(e.slice(0, 2) + ':' + e.slice(2), 36, 2);
+        ctext('Enter time', 62);
+        softBar2(this.entry.length === 4 ? 'Set' : '', 'Clear');
+      } else {
+        ctext(Alarm.hm(), 36, 2);
+        ctext(Alarm.on ? 'Alarm on' : 'Alarm off', 62);
+        ctext('0-9: set time', 76);
+        softBar2(Alarm.on ? 'Off' : 'On', 'Back');
+      }
+    },
+    key(k) {
+      if (/^[0-9]$/.test(k) && this.entry.length < 4) {
+        const next = this.entry + k;
+        // 逐位檢查：時 00–23、分 00–59
+        const ok = next.length === 1 ? +k <= 2
+                 : next.length === 2 ? +next <= 23
+                 : next.length === 3 ? +k <= 5 : true;
+        if (ok) { this.entry = next; beep(); } else error();
+        return;
+      }
+      if (k === 'clear' || k === 'soft2') {
+        if (this.entry) { this.entry = this.entry.slice(0, -1); beep(); } else back();
+        return;
+      }
+      if (k === 'ok' || k === 'soft1') {
+        if (this.entry) {
+          if (this.entry.length < 4) return;
+          Alarm.set(+this.entry.slice(0, 2), +this.entry.slice(2), true);
+          this.entry = ''; blip(); toast('Alarm ' + Alarm.hm());
+        } else {
+          Alarm.set(Alarm.h, Alarm.m, !Alarm.on); blip();
+          toast(Alarm.on ? 'Alarm on' : 'Alarm off');
+        }
+        return;
+      }
+      if (k === 'end') home();
+    }
+  },
+
+  /* 碼錶：左軟鍵開始／停止，OK 記一圈，右軟鍵在停止時歸零 */
+  stopwatch: {
+    draw() {
+      titleBar('Stopwatch');
+      ctext(fmtMs(Stopwatch.elapsed(), true), 30, 2);
+      Stopwatch.laps.slice(0, 3).forEach((t, i) =>
+        ctext('Lap ' + (Stopwatch.laps.length - i) + '  ' + fmtMs(t, true), 56 + i * LH));
+      softBar2(Stopwatch.run ? 'Stop' : 'Start',
+               !Stopwatch.run && Stopwatch.elapsed() ? 'Reset' : 'Back');
+    },
+    key(k) {
+      if (k === 'soft1') { Stopwatch.toggle(); blip(); return; }
+      if (k === 'ok' && Stopwatch.run) { Stopwatch.laps.unshift(Stopwatch.elapsed()); beep(); return; }
+      if (k === 'soft2' || k === 'clear') {
+        if (!Stopwatch.run && Stopwatch.elapsed()) { Stopwatch.reset(); beep(); } else back();
+        return;
+      }
+      if (k === 'end') home();
+    }
+  },
+
+  /* 倒數計時：數字鍵輸入分秒（像微波爐，由右往左推），左軟鍵開始／暫停 */
+  timer: {
+    draw() {
+      titleBar('Timer');
+      ctext(fmtMs(Timer.remaining(), false), 34, 2);
+      ctext(Timer.endAt ? 'Running' : Timer.left ? 'Paused' : '0-9: set time', 62);
+      softBar2(Timer.endAt ? 'Pause' : Timer.remaining() ? 'Start' : '',
+               Timer.endAt ? 'Back' : Timer.remaining() ? 'Clear' : 'Back');
+    },
+    key(k) {
+      if (/^[0-9]$/.test(k) && !Timer.endAt) { Timer.digit(k); beep(); return; }
+      if (k === 'soft1' || k === 'ok') {
+        if (Timer.endAt) { Timer.pause(); blip(); }
+        else if (Timer.remaining()) { Timer.start(); blip(); }
+        return;
+      }
+      if (k === 'soft2' || k === 'clear') {
+        if (!Timer.endAt && Timer.remaining()) { Timer.clear(); beep(); } else back();
+        return;
+      }
+      if (k === 'end') home();
+    }
+  },
+
+  /* 鬧鐘或倒數計時響鈴中 */
+  ringing: {
+    draw() {
+      const blink = ((Date.now() / 500) | 0) % 2;
+      titleBar(Ring.kind === 'timer' ? 'Timer' : 'Alarm');
+      // 鈴鐺圖示
+      bitmap(['0001000','0011100','0111110','0111110','0111110','1111111','0001000'], 60, 28);
+      if (blink) invert(54, 24, 19, 15);
+      ctext(Ring.kind === 'timer' ? "Time's up!" : clock2(), 48, Ring.kind === 'timer' ? 1 : 2);
+      softBar2('Stop', Ring.kind === 'alarm' ? 'Snooze' : '');
+    },
+    key(k) {
+      if (k === 'soft2' && Ring.kind === 'alarm') { Ring.stop(); Alarm.snooze(); toast('Snooze 5 min'); return; }
+      if (k) Ring.stop();
+    }
   },
 
   /* ---- 計算機 ---- */
@@ -1216,6 +1627,43 @@ const SCR = {
       softBar2('', 'Off');
     },
     key(k) { if (k) { this.leave(); back(); } }
+  },
+
+  /* ---- 鈴聲編曲器 ---- */
+  composer: {
+    draw() {
+      titleBar('Composer');
+      if (!Composer.notes.length) {
+        ['1-7: notes  0: rest', '8/9: shorter/longer', '*: octave  #: sharp', 'Green/OK: play']
+          .forEach((t, i) => text(t, 3, 26 + i * 12));
+      } else {
+        const lines = wrap(Composer.notes.map(n => Composer.token(n)).join(' ') + '█', COLS);
+        const start = Math.max(0, lines.length - 8);
+        for (let i = start; i < lines.length; i++) text(lines[i], 3, 23 + (i - start) * LH);
+      }
+      softBar2(Composer.notes.length ? (Composer.playing() ? 'Stop' : 'Play') : '',
+               Composer.notes.length ? 'Clear' : 'Back');
+    },
+    key(k) {
+      const l = Composer.last();
+      if (/^[1-7]$/.test(k)) { Composer.add('cdefgab'[+k - 1]); return; }
+      if (k === '0') { Composer.add('-'); beep(); return; }
+      if (l && k === '8') { l.d = Math.min(32, l.d * 2); Composer.save(); Composer.preview(l); return; }
+      if (l && k === '9') { l.d = Math.max(1, l.d / 2); Composer.save(); Composer.preview(l); return; }
+      if (l && k === '*' && l.k !== '-') { l.o = l.o % 3 + 1; Composer.save(); Composer.preview(l); return; }
+      if (l && k === '#' && 'cdfga'.includes(l.k)) { l.s = !l.s; Composer.save(); Composer.preview(l); return; }
+      if (k === 'soft1' || k === 'ok' || k === 'call') {
+        if (!Composer.notes.length) return;
+        if (Composer.playing()) Composer.stop(); else Composer.play();
+        return;
+      }
+      if (k === 'soft2' || k === 'clear') {
+        if (Composer.notes.length) { Composer.stop(); Composer.notes.pop(); Composer.save(); beep(); }
+        else back();
+        return;
+      }
+      if (k === 'end') { Composer.stop(); home(); }
+    }
   },
 
   /* ---- 設定 ---- */
@@ -1287,7 +1735,9 @@ function doCall(who, num) {
     const n = (num || '').replace(/[^0-9+]/g, '');
     if (!n) { error(); toast('No number'); return; }
     blip(); S.dial = '';
-    Native.call(n).catch(() => { error(); toast('Cannot call'); });
+    const known = CONTACTS.find(c => c.num.replace(/[^0-9+]/g, '') === n);
+    Native.call(n).then(() => logCall(known ? known.name : who, n))
+                  .catch(() => { error(); toast('Cannot call'); });
     return;
   }
   callWho = who; callStart = Date.now();
@@ -1299,11 +1749,14 @@ function doCall(who, num) {
  * 9. 電源 / 輸入 / 主迴圈
  * ========================================================================= */
 function powerOn() {
+  Native.tap('success');
   S.power = true; S.boot = Date.now(); S.scr = 'bootscr'; S.stack.length = 0; S.dial = '';
   playTune();
 }
 function powerOff() {
+  Native.tap('heavy');
   if (S.scr === 'torch') SCR.torch.leave();
+  if (S.scr === 'ringing') stopSeq();
   S.power = false; S.scr = 'idle'; S.stack.length = 0; S.dial = '';
   tone(520, .1); tone(392, .16, .12);
 }
@@ -1393,15 +1846,31 @@ function loop(now) {
 }
 
 load();
+Alarm.load();
+Composer.load();
 applyScale();
 requestAnimationFrame(loop);
 
+// 鬧鐘、再響、倒數計時的到點檢查，以及響鈴的重複播放
+setInterval(() => {
+  const now = new Date();
+  Alarm.check(now);
+  Timer.check(now);
+  Ring.tick(now.getTime());
+}, 250);
+
 if (Native.on) {
   pollBattery();
-  setInterval(pollBattery, 60000);
+  setInterval(pollBattery, 15000);
   // 切到背景時關掉手電筒，回來還停在 Torch 畫面就重新打開；通訊錄也趁回來時重讀
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (S.scr === 'torch') SCR.torch.leave(); return; }
+    // 在背景時到點的鬧鐘、再響、倒數計時，iOS 通知已經響過了，回來不要再響一次
+    const now = new Date();
+    if (Timer.endAt && now.getTime() >= Timer.endAt) { Timer.endAt = 0; Timer.digits = ''; }
+    if (Alarm.snoozeAt && now.getTime() >= Alarm.snoozeAt) Alarm.snoozeAt = 0;
+    if (Alarm.on && now.getHours() === Alarm.h && now.getMinutes() === Alarm.m)
+      Alarm.firedKey = now.toDateString() + ' ' + Alarm.hm();
     pollBattery();
     if (S.power && S.scr === 'torch') SCR.torch.enter();
     if (contactsState !== 'idle' && S.scr !== 'contactview') loadContacts();

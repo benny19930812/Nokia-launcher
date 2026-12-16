@@ -36,9 +36,11 @@ Nokia 1280 的網頁版模擬器。單一 HTML 檔、零依賴、可離線執行
 | 開機 | NOKIA 握手動畫 + 開機鈴聲 |
 | 待機 | 訊號格／電量／電信商／時鐘，按數字直接進撥號 |
 | Messages | 收件匣、閱讀、**多次點按輸入法**（2→a,b,c,2，850ms 逾時，`#` 切換 Abc/abc/ABC/123） |
-| Contacts / Call log | 清單、詳細資料、通話計時 |
-| Games | Snake，會隨分數加速，最高分存 localStorage |
-| Clock / Calculator / Torch | `*` 循環運算子、`#` 小數點 |
+| Contacts / Call log | 清單、詳細資料（Options：Call／Send message）、通話計時；待機按綠鍵開通話紀錄 |
+| Games | Snake：4 種地圖（Classic、No walls、Cross、Tunnel）、5 段速度，各地圖最高分分開記錄 |
+| Clock | 時鐘、鬧鐘（含 5 分鐘再響）、碼錶（計圈）、倒數計時 |
+| Composer | 鈴聲編曲器：`1-7` 音符、`0` 休止、`8`/`9` 縮短／加長、`*` 八度、`#` 升記號；鬧鐘會播自己編的鈴聲 |
+| Calculator / Torch | `*` 循環運算子、`#` 小數點 |
 | Settings | 5 種背光主題、電信商名稱、音效開關、機身縮放，設定存 localStorage |
 
 ## 操作
@@ -64,6 +66,30 @@ Nokia 1280 的網頁版模擬器。單一 HTML 檔、零依賴、可離線執行
 
 iPhone 用 Safari 開啟後，點分享鈕 →「加入主畫面」，就會以獨立視窗全螢幕執行（`display: standalone`），沒有網址列，圖示是同一套點陣字畫出來的 Nokia 螢幕。
 
+## iOS App
+
+用 [Capacitor](https://capacitorjs.com) 包成 iOS App（`ios/`），在 App 裡會接上真的手機功能，網頁版行為不變：
+
+| 功能 | App 裡 |
+|---|---|
+| Contacts | 讀取 iPhone 通訊錄，中文名字用 12px 點陣字型顯示 |
+| 撥號、簡訊 | 交給 iOS 撥號；簡訊打完會開系統簡訊視窗，內容已填好 |
+| Call log | 記錄從 App 撥出的電話（iOS 不開放讀系統通話紀錄） |
+| Torch | 打開閃光燈 |
+| 狀態列 | 真實電量、充電動畫、Wi-Fi 狀態 |
+| 鬧鐘、倒數計時 | App 在背景時用 iOS 本機通知提醒 |
+| 震動 | 按鍵、Snake、開關機、響鈴各有不同震動 |
+
+原生功能在 `ios/App/App/NokiaNativePlugin.swift`，網頁透過 `Capacitor.nativePromise('NokiaNative', …)` 呼叫。
+
+```bash
+npm install
+npm run sync   # 複製網頁檔到 www/ 並同步到 iOS 專案
+npm run open   # 用 Xcode 開啟，選自己的 Team 與 iPhone 後按 ⌘R
+```
+
 ## 授權
 
 MIT。開機鈴聲取自 Francisco Tárrega 的《Gran Vals》（1902，公有領域）。
+
+中文點陣字型為 [俐方體11號（Cubic 11）](https://github.com/ACh-K/Cubic-11)，依 SIL Open Font License 1.1 授權，授權全文見 `fonts/OFL.txt`。
