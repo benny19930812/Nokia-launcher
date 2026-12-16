@@ -394,8 +394,43 @@ const CW = 6;    // 字身 5px + 字距 1px
 const LH = 9;    // 行高
 const COLS = Math.floor((W - 3) / CW);   // 每行可容納字數 = 20
 
+/* --- 中文等非 ASCII 字元：用 12px 點陣字型 Cubic 11（俐方體11號，SIL OFL 1.1，見 fonts/OFL.txt）---
+ * 這套字型每一筆都落在像素格上，以 12px 繪製時不會產生灰階，二值化後依然完整。
+ * 字身約 11px 高，比 5x7 高，含中文的那一行要用較高的行距（例如通訊錄的 LH_CJK）。 */
+const CJK_PX = 12;
+const LH_CJK = 13;
+const CJK = { ready: false, top: 0, widths: Object.create(null) };
+if (window.FontFace && document.fonts) {
+  new FontFace('Cubic11', 'url(fonts/Cubic_11.woff2)').load().then(face => {
+    document.fonts.add(face);
+    g.save();
+    g.font = CJK_PX + 'px Cubic11';
+    // 讓中文字的上緣比 5x7 字高出 2px，兩種字的視覺中心大致對齊
+    CJK.top = Math.round(g.measureText('國').actualBoundingBoxAscent) - 2;
+    g.restore();
+    CJK.ready = true;
+  }).catch(() => {});
+}
+/** 單一字元的前進寬度（未乘倍率）；5x7 字型沒有的字元才走 Cubic 11 */
+function charW(ch) {
+  if (GLYPHS[ch]) return CW;
+  if (!CJK.ready) return CW;                  // 字型還沒載入前先畫方框
+  let w = CJK.widths[ch];
+  if (w === undefined) {
+    g.save(); g.font = CJK_PX + 'px Cubic11';
+    w = CJK.widths[ch] = Math.max(1, Math.round(g.measureText(ch).width));
+    g.restore();
+  }
+  return w;
+}
+
 /* --- 繪圖基本操作 --------------------------------------------------- */
-function tw(str, sc) { sc = sc || 1; return Math.max(0, str.length * CW * sc - sc); }
+function tw(str, sc) {
+  sc = sc || 1;
+  let w = 0;
+  for (const ch of str) w += charW(ch);
+  return Math.max(0, w * sc - sc);
+}
 
 function frame() {                       // 清成白底（白=紙，黑=墨）
   g.globalCompositeOperation = 'source-over';
@@ -408,8 +443,15 @@ function text(str, x, y, sc, xor) {
   if (xor) { g.save(); g.globalCompositeOperation = 'difference'; g.fillStyle = '#fff'; }
   else g.fillStyle = '#000';
   let cx = x;
-  for (let i = 0; i < str.length; i++) {
-    const gl = GLYPHS[str[i]] || MISSING;
+  for (const ch of str) {
+    if (!GLYPHS[ch] && CJK.ready) {
+      g.font = (CJK_PX * sc) + 'px Cubic11';
+      g.textBaseline = 'alphabetic';
+      g.fillText(ch, cx, y + CJK.top * sc);
+      cx += charW(ch) * sc;
+      continue;
+    }
+    const gl = GLYPHS[ch] || MISSING;
     for (let r = 0; r < 7; r++) {
       const bits = gl[r];
       for (let c = 0; c < 5; c++)
@@ -421,7 +463,17 @@ function text(str, x, y, sc, xor) {
 }
 function ctext(str, y, sc, xor) { text(str, Math.round((W - tw(str, sc)) / 2), y, sc, xor); }
 function rtext(str, y, sc, xor) { text(str, W - 2 - tw(str, sc), y, sc, xor); }
-function fit(str, px) { return str.slice(0, Math.max(0, Math.floor((px + 1) / CW))); }
+/** 截到 sc 倍率下 px 寬放得下的長度 */
+function fit(str, px, sc) {
+  sc = sc || 1;
+  let out = '', w = 0;
+  for (const ch of str) {
+    w += charW(ch) * sc;
+    if (w - sc > px) break;
+    out += ch;
+  }
+  return out;
+}
 function rect(x, y, w, h) { g.fillStyle = '#000'; g.fillRect(x, y, w, h); }
 function hline(y) { rect(0, y, W, 1); }
 function box(x, y, w, h) {
@@ -592,6 +644,41 @@ const CALLLOG = [
   { t: 'out',    name: 'Pizza',    when: 'Mon' }
 ];
 
+/* ---- iOS 原生功能：只有包成 iOS app 時才有，網頁版維持上面的示範資料 ---- */
+const Native = (() => {
+  // 沒有打包 @capacitor/core，所以沒有 registerPlugin；直接用原生橋接層注入的 nativePromise
+  const C = window.Capacitor;
+  const p = C && C.isNativePlatform && C.isNativePlatform() && typeof C.nativePromise === 'function'
+    ? new Proxy({}, { get: (_, m) => opts => C.nativePromise('NokiaNative', m, opts || {}) })
+    : null;
+  return {
+    on: !!p,
+    torch: on => p ? p.setTorch({ on }) : Promise.resolve(),
+    contacts: () => p.getContacts().then(r => r.contacts),
+    call: number => p.call({ number }),
+    sms: (to, body) => p.sendSMS({ to, body }).then(r => r.result),
+    battery: () => p.getBattery(),
+    tap: () => { if (p) p.tap().catch(() => {}); }
+  };
+})();
+
+// App 裡不用示範聯絡人，免得真的撥給假號碼；進 Contacts 時才讀手機通訊錄
+let contactsState = 'demo';                // demo | loading | ok | denied
+if (Native.on) { CONTACTS.length = 0; contactsState = 'idle'; }
+function loadContacts() {
+  if (!Native.on || contactsState === 'loading') return;
+  if (contactsState !== 'ok') contactsState = 'loading';
+  Native.contacts().then(list => {               // 原生端已照 iPhone 通訊錄的順序排好
+    CONTACTS.splice(0, CONTACTS.length, ...list);
+    contactsState = 'ok';
+    S.listIdx = Math.min(S.listIdx, Math.max(0, CONTACTS.length - 1));
+  }).catch(() => { CONTACTS.length = 0; contactsState = 'denied'; });
+}
+
+function pollBattery() {
+  Native.battery().then(b => { if (b.level >= 0) S.battery = b.level; }).catch(() => {});
+}
+
 /* =========================================================================
  * 4. 共用畫面元件
  * ========================================================================= */
@@ -624,19 +711,21 @@ function softBar2(l, r) { softBar(l, null, r); }
 
 function titleBar(t) { ctext(t, 11); invert(0, 10, W, 10); }
 
-function listView(items, idx, top, rows) {
+function listView(items, idx, top, rows, lh) {
+  lh = lh || LH;
+  const pad = 1 + ((lh - LH) >> 1);          // 5x7 字在列中的上緣；高列時置中
   let start = Math.max(0, Math.min(idx - (rows - 1), items.length - rows));
   if (start < 0) start = 0;
   for (let i = 0; i < rows && start + i < items.length; i++) {
     const it = items[start + i];
-    const y = top + i * LH;
+    const y = top + i * lh;
     let x = 3;
-    if (it.icon) { bitmap(it.icon, 3, y + 1); x = 13; }
-    text(fit(it.label, W - x - 7), x, y + 1);
-    if (start + i === idx) invert(0, y, W - 4, LH);
+    if (it.icon) { bitmap(it.icon, 3, y + pad); x = 13; }
+    text(fit(it.label, W - x - 7), x, y + pad);
+    if (start + i === idx) invert(0, y, W - 4, lh);
   }
   if (items.length > rows) {
-    const trackH = rows * LH;
+    const trackH = rows * lh;
     box(W - 3, top, 3, trackH);
     const knob = Math.max(3, Math.round(trackH * rows / items.length));
     const ky = top + Math.round((trackH - knob) * idx / (items.length - 1));
@@ -863,11 +952,11 @@ const SCR = {
     },
     key(k) {
       if (/^[0-9*#]$/.test(k)) { S.dial += (k === '*' ? '+' : k); beep(); return; }
-      if (k === 'soft1') { if (S.dial) doCall(S.dial); else go('contacts'); return; }
+      if (k === 'soft1') { if (S.dial) doCall(S.dial, S.dial); else go('contacts'); return; }
       if (k === 'soft2') { if (S.dial) { S.dial = S.dial.slice(0, -1); } else go('settings'); return; }
       if (k === 'clear') { if (S.dial) S.dial = S.dial.slice(0, -1); return; }
-      if (k === 'ok')    { if (S.dial) doCall(S.dial); else { S.menuIdx = 0; go('menu'); } return; }
-      if (k === 'call')  { doCall(S.dial || CALLLOG[0].name); return; }
+      if (k === 'ok')    { if (S.dial) doCall(S.dial, S.dial); else { S.menuIdx = 0; go('menu'); } return; }
+      if (k === 'call')  { doCall(S.dial || CALLLOG[0].name, S.dial); return; }
       if (k === 'up')    { go('torch'); return; }
       if (k === 'down')  { go('contacts'); return; }
     }
@@ -959,7 +1048,18 @@ const SCR = {
       if (Typer.key(k)) { beep(); return; }
       if (k === 'clear' || k === 'soft2') { if (!Typer.del()) back(); return; }
       if (k === 'soft1' || k === 'ok') {
-        if (Typer.text) { blip(); toast('Message sent'); Typer.reset(''); setTimeout(back, 900); }
+        if (!Typer.text) return;
+        blip();
+        if (Native.on) {
+          // 打開 iOS 的簡訊視窗，內容先填好，由使用者自己按傳送
+          const c = CONTACTS.find(c => c.name === composeTarget);
+          Native.sms(c ? c.num : '', Typer.text).then(r => {
+            if (r === 'sent') { toast('Message sent'); Typer.reset(''); setTimeout(back, 900); }
+            else if (r === 'failed') { error(); toast('Send failed'); }
+          }).catch(() => { error(); toast('Cannot send'); });
+          return;
+        }
+        toast('Message sent'); Typer.reset(''); setTimeout(back, 900);
         return;
       }
       if (k === 'end') home();
@@ -968,31 +1068,43 @@ const SCR = {
 
   /* ---- 聯絡人 ---- */
   contacts: {
+    enter() { loadContacts(); },
     draw() {
       titleBar('Contacts');
-      listView(CONTACTS.map(c => ({ label: c.name })), S.listIdx, 23, 8);
-      softBar2('View', 'Back');
+      if (CONTACTS.length) {
+        listView(CONTACTS.map(c => ({ label: c.name })), S.listIdx, 23, 6, LH_CJK);
+      } else if (contactsState === 'denied') {
+        ctext('No access', 44);
+        ctext('Allow in Settings', 56);
+      } else {
+        ctext(contactsState === 'ok' ? 'No contacts' : 'Loading...', 50);
+      }
+      softBar2(CONTACTS.length ? 'View' : '', 'Back');
     },
     key(k) {
+      if (k === 'soft2' || k === 'clear') { back(); return; }
+      if (k === 'end') { home(); return; }
+      if (!CONTACTS.length) return;
       if (k === 'up')   { S.listIdx = (S.listIdx + CONTACTS.length - 1) % CONTACTS.length; beep(); }
       if (k === 'down') { S.listIdx = (S.listIdx + 1) % CONTACTS.length; beep(); }
       if (k === 'ok' || k === 'soft1') { viewContact = S.listIdx; blip(); go('contactview'); }
-      if (k === 'call') doCall(CONTACTS[S.listIdx].name);
-      if (k === 'soft2' || k === 'clear') back();
-      if (k === 'end') home();
+      if (k === 'call') doCall(CONTACTS[S.listIdx].name, CONTACTS[S.listIdx].num);
     }
   },
 
   contactview: {
     draw() {
       const c = CONTACTS[viewContact];
+      if (!c) { back(); return; }
       titleBar('Details');
-      ctext(fit(c.name, W - 4), 34, 2);
-      ctext(c.num, 60);
+      const sc = tw(c.name, 2) <= W - 4 ? 2 : 1;
+      ctext(fit(c.name, W - 4, sc), 34, sc);
+      ctext(fit(c.num, W - 4), 60);
       softBar2('Call', 'Back');
     },
     key(k) {
-      if (k === 'soft1' || k === 'ok' || k === 'call') doCall(CONTACTS[viewContact].name);
+      const c = CONTACTS[viewContact];
+      if (c && (k === 'soft1' || k === 'ok' || k === 'call')) doCall(c.name, c.num);
       if (k === 'soft2' || k === 'clear') back();
       if (k === 'end') home();
     }
@@ -1092,6 +1204,8 @@ const SCR = {
 
   /* ---- 手電筒 ---- */
   torch: {
+    enter() { Native.torch(true).catch(() => { error(); toast('No torch'); }); },
+    leave() { Native.torch(false).catch(() => {}); },
     draw() {
       const cx = W >> 1;
       for (let i = 0; i < 40; i++) rect(cx - i, 34 + i, 1 + i * 2, 1);   // 光束
@@ -1101,7 +1215,7 @@ const SCR = {
       ctext('TORCH ON', 1);
       softBar2('', 'Off');
     },
-    key(k) { if (k) back(); }
+    key(k) { if (k) { this.leave(); back(); } }
   },
 
   /* ---- 設定 ---- */
@@ -1167,7 +1281,15 @@ const SCR = {
   }
 };
 
-function doCall(who) {
+function doCall(who, num) {
+  if (Native.on) {
+    // 交給 iOS 撥號：系統會先問要不要撥，再切到電話 app。通話紀錄是示範資料，沒有號碼可撥
+    const n = (num || '').replace(/[^0-9+]/g, '');
+    if (!n) { error(); toast('No number'); return; }
+    blip(); S.dial = '';
+    Native.call(n).catch(() => { error(); toast('Cannot call'); });
+    return;
+  }
   callWho = who; callStart = Date.now();
   tone(440, .12); tone(520, .12, .16);
   S.stack.push(S.scr); S.scr = 'calling';
@@ -1181,6 +1303,7 @@ function powerOn() {
   playTune();
 }
 function powerOff() {
+  if (S.scr === 'torch') SCR.torch.leave();
   S.power = false; S.scr = 'idle'; S.stack.length = 0; S.dial = '';
   tone(520, .1); tone(392, .16, .12);
 }
@@ -1193,6 +1316,7 @@ function press(k) {
 
 let endHold = null;
 function keyDown(k) {
+  Native.tap();
   if (k === 'end' && S.power) {
     endHold = setTimeout(() => { endHold = null; powerOff(); }, 900);
     return;
@@ -1271,6 +1395,18 @@ function loop(now) {
 load();
 applyScale();
 requestAnimationFrame(loop);
+
+if (Native.on) {
+  pollBattery();
+  setInterval(pollBattery, 60000);
+  // 切到背景時關掉手電筒，回來還停在 Torch 畫面就重新打開；通訊錄也趁回來時重讀
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (S.scr === 'torch') SCR.torch.leave(); return; }
+    pollBattery();
+    if (S.power && S.scr === 'torch') SCR.torch.enter();
+    if (contactsState !== 'idle' && S.scr !== 'contactview') loadContacts();
+  });
+}
 
 })();
 </script>

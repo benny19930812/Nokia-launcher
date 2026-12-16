@@ -1,0 +1,10 @@
+{
+  "appId": "com.benny.nokialauncher",
+  "appName": "Nokia 1280",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0c0e",
+    "scrollEnabled": false
+  }
+}
