@@ -41,7 +41,7 @@ Nokia 1280 的網頁版模擬器。單一 HTML 檔、零依賴、可離線執行
 | Clock | 時鐘、鬧鐘（含 5 分鐘再響）、碼錶（計圈）、倒數計時 |
 | Composer | 鈴聲編曲器：`1-7` 音符、`0` 休止、`8`/`9` 縮短／加長、`*` 八度、`#` 升記號；鬧鐘會播自己編的鈴聲 |
 | Calculator / Torch | `*` 循環運算子、`#` 小數點 |
-| Settings | 5 種背光主題、電信商名稱、音效開關、機身縮放，設定存 localStorage |
+| Settings | 5 種背光主題、電信商名稱（含 CHIIKAWA／USAGI／HACHI）、音效開關、機身縮放、介面語言（English／中文），設定存 localStorage |
 
 ## 操作
 

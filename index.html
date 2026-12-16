@@ -620,6 +620,7 @@ const S = {
   menuIdx: 0, listIdx: 0,
   dial: '',
   carrier: 'NOKIA',
+  lang: 'en',
   signal: 4, battery: 94, charging: false, wifi: navigator.onLine !== false,
   toast: null, toastUntil: 0
 };
@@ -639,7 +640,42 @@ const MENU = [
 const BOLT = ['0011','0110','1100','1111','0011','0110','1100'];
 const WIFI = ['0111110','1000001','0011100','0100010','0001000'];
 
-const CARRIERS = ['NOKIA', 'CHUNGHWA', 'DOCOMO', 'NTT', 'SOFTBANK'];
+const CARRIERS = ['NOKIA', 'CHUNGHWA', 'DOCOMO', 'NTT', 'SOFTBANK', 'CHIIKAWA', 'USAGI', 'HACHI'];
+const CARRIER_ZH = { CHUNGHWA: '中華電信', CHIIKAWA: '吉伊卡哇', USAGI: '烏薩奇', HACHI: '小八' };
+function carrierName(c) { return S.lang === 'zh' ? (CARRIER_ZH[c] || c) : c; }
+
+/* ---- 介面語言：S.lang = 'en' | 'zh'。介面字串都經過 T()；簡訊內容、輸入法模式、音符記法不翻 ---- */
+const ZH = {
+  // 選單
+  'Menu': '選單', 'Messages': '訊息', 'Contacts': '通訊錄', 'Call log': '通話紀錄', 'Games': '遊戲',
+  'Clock': '時鐘', 'Calculator': '計算機', 'Torch': '手電筒', 'Composer': '編曲器', 'Settings': '設定',
+  // 軟鍵
+  'Select': '選擇', 'Back': '返回', 'Call': '撥號', 'Clear': '清除', 'Go to': '前往', 'Setting': '設定',
+  'Read': '閱讀', 'Reply': '回覆', 'Send': '傳送', 'View': '查看', 'Options': '選項', 'End': '結束',
+  'Start': '開始', 'Again': '再玩', 'Pause': '暫停', 'Stop': '停止', 'Reset': '歸零', 'Snooze': '稍後',
+  'Set': '設定', 'On': '開啟', 'Off': '關閉', 'Change': '更改', 'Play': '播放',
+  // 標題與內容
+  'Inbox': '收件匣', 'Write message': '寫訊息', 'Send message': '傳送訊息', 'Details': '詳細資料',
+  'No access': '沒有權限', 'Allow in Settings': '請到設定開啟', 'No contacts': '沒有聯絡人', 'Loading...': '讀取中…',
+  'No calls': '沒有通話紀錄', 'Calling...': '撥號中…',
+  'Alarm': '鬧鐘', 'Stopwatch': '碼錶', 'Timer': '倒數計時', 'Enter time': '輸入時間',
+  'Alarm on': '鬧鐘已開啟', 'Alarm off': '鬧鐘已關閉', '0-9: set time': '0-9 輸入時間', 'Run': '執行中',
+  'Running': '計時中', 'Paused': '已暫停', "Time's up!": '時間到！', 'Lap': '圈',
+  '* = operator': '* 運算子', '# = decimal': '# 小數點', 'OK = equals': 'OK 等於',
+  'TORCH ON': '手電筒已開啟',
+  'SNAKE': '貪食蛇', 'Press OK': '按 OK 開始', 'GAME OVER': '遊戲結束', 'Score': '分數', 'High': '最高分',
+  'Speed': '速度', '(up/down)': '（上下鍵）', 'No walls': '無牆', 'Cross': '十字', 'Tunnel': '隧道',
+  'Classic': '經典', 'Olive': '橄欖綠', 'Blue LED': '藍光', 'White': '白色', 'Amber': '琥珀',
+  'Screen': '螢幕', 'Carrier': '電信商', 'Sound': '音效', 'Size': '大小', 'Language': '語言', 'About': '關於',
+  'Web Launcher': '網頁版模擬器', '128x112 mono': '128x112 單色',
+  'Press any key': '按任意鍵', 'to power on': '開機',
+  // 提示
+  'Message sent': '訊息已傳送', 'Send failed': '傳送失敗', 'Cannot send': '無法傳送', 'No torch': '沒有閃光燈',
+  'No number': '沒有號碼', 'Cannot call': '無法撥號', 'Allow notifications': '請允許通知', 'Snooze 5 min': '5 分鐘後再響'
+};
+function T(en) { return S.lang === 'zh' && ZH[en] !== undefined ? ZH[en] : en; }
+/** 設定項目：英文「Sound: On」，中文「音效 開啟」 */
+function kv(k, v) { return T(k) + (S.lang === 'zh' ? ' ' : ': ') + v; }
 
 const CONTACTS = [
   { name: 'Mum',       num: '+81 90 1111 2222' },
@@ -735,8 +771,17 @@ window.addEventListener('offline', () => { if (!Native.on) S.wifi = false; });
 /* =========================================================================
  * 4. 共用畫面元件
  * ========================================================================= */
-const SOFT_LINE = H - 11;      // 101
-const SOFT_Y    = H - 9;       // 103
+let SOFT_LINE = H - 11;        // 101（中文 98）
+let SOFT_Y    = H - 9;         // 103（中文 102）
+/** 中文字身 11px，軟鍵列要往上移；清單行高也要加高 */
+function applyLang() {
+  const zh = S.lang === 'zh';
+  SOFT_LINE = zh ? H - 14 : H - 11;
+  SOFT_Y    = zh ? H - 10 : H - 9;
+}
+function lhNow() { return S.lang === 'zh' ? LH_CJK : LH; }
+/** 貼著螢幕最上緣的文字：中文字比 5x7 高 2px，要往下挪 */
+function topY() { return S.lang === 'zh' ? 2 : 1; }
 
 function statusBar() {
   // 天線 + 訊號格
@@ -770,7 +815,8 @@ function titleBar(t) {
 }
 
 function listView(items, idx, top, rows, lh) {
-  lh = lh || LH;
+  lh = lh || lhNow();
+  rows = Math.max(1, Math.min(rows, Math.floor((SOFT_LINE - top) / lh)));   // 中文行高較高，自動減少行數
   const pad = 1 + ((lh - LH) >> 1);          // 5x7 字在列中的上緣；高列時置中
   let start = Math.max(0, Math.min(idx - (rows - 1), items.length - rows));
   if (start < 0) start = 0;
@@ -809,12 +855,12 @@ function wrap(str, cols) {
 function toast(msg) { S.toast = msg; S.toastUntil = Date.now() + 1400; }
 function drawToast() {
   if (!S.toast || Date.now() > S.toastUntil) { S.toast = null; return; }
-  const lines = wrap(S.toast, COLS - 2);
-  const h = lines.length * LH + 8;
+  const lines = wrap(S.toast, COLS - 2), lh = lhNow();
+  const h = lines.length * lh + 8;
   const y = Math.round((H - h) / 2);
   g.fillStyle = '#fff'; g.fillRect(4, y, W - 8, h);
   box(4, y, W - 8, h);
-  lines.forEach((l, i) => ctext(l, y + 5 + i * LH));
+  lines.forEach((l, i) => ctext(l, y + 5 + (lh - LH >> 1) + i * lh));
 }
 
 function go(scr) { S.stack.push(S.scr); S.scr = scr; S.listIdx = 0; if (SCR[scr].enter) SCR[scr].enter(); }
@@ -827,6 +873,7 @@ function clock2() {
 }
 function dateStr() {
   const d = new Date();
+  if (S.lang === 'zh') return (d.getMonth() + 1) + '月' + d.getDate() + '日 週' + '日一二三四五六'[d.getDay()];
   const wd = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()];
   const mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
   return wd + ', ' + d.getDate() + ' ' + mo;
@@ -916,6 +963,7 @@ const Snake = {
   },
   blocked(x, y) { return MAZES[this.maze].set.has(x + ',' + y); },
   start() {
+    this.ROWS = S.lang === 'zh' ? 28 : 29;
     const r = MAZES[this.maze].row;
     this.body = [[8, r], [7, r], [6, r]];
     this.dir = [1, 0]; this.next = [1, 0];
@@ -955,11 +1003,11 @@ const Snake = {
   turn(d) { if (!(d[0] === -this.dir[0] && d[1] === -this.dir[1])) this.next = d; },
   draw() {
     if (this.state === 'ready') {
-      ctext('SNAKE', 13, 2);
-      ctext('< ' + MAZES[this.maze].name + ' >', 36);
-      ctext('Speed ' + this.speed + ' (up/down)', 48);
-      ctext('High ' + this.best, 62);
-      ctext('Press OK', 78);
+      ctext(T('SNAKE'), 13, 2);
+      ctext('< ' + T(MAZES[this.maze].name) + ' >', 36);
+      ctext(T('Speed') + ' ' + this.speed + ' ' + T('(up/down)'), 48);
+      ctext(T('High') + ' ' + this.best, 62);
+      ctext(T('Press OK'), 78);
       return;
     }
     const C = this.CELL, bw = this.COLS * C + 2, bh = this.ROWS * C + 2;
@@ -980,13 +1028,13 @@ const Snake = {
       rect(this.X0 + f[0] * C + 1, this.Y0 + f[1] * C, 1, C);
       rect(this.X0 + f[0] * C, this.Y0 + f[1] * C + 1, C, 1);
     }
-    text('Score ' + this.score, 2, 1);
+    text(T('Score') + ' ' + this.score, 2, topY());
     if (this.state === 'over') {
       const bw = 80, bh = 30, bx = (W - bw) >> 1, by = 34;
       g.fillStyle = '#fff'; g.fillRect(bx, by, bw, bh);
       box(bx, by, bw, bh);
-      ctext('GAME OVER', by + 6);
-      ctext('Score ' + this.score, by + 17);
+      ctext(T('GAME OVER'), by + 6);
+      ctext(T('Score') + ' ' + this.score, by + 17);
     }
   }
 };
@@ -1068,13 +1116,13 @@ const Alarm = {
     this.h = h; this.m = m; this.on = on; this.snoozeAt = 0;
     try { localStorage.setItem('n1280.alarm', JSON.stringify({ h, m, on })); } catch (e) {}
     Native.cancel('snooze');
-    if (on) Native.schedule({ id: 'alarm', hour: h, minute: m, repeats: true, title: 'Alarm', body: this.hm() })
-              .catch(() => { error(); toast('Allow notifications'); });
+    if (on) Native.schedule({ id: 'alarm', hour: h, minute: m, repeats: true, title: T('Alarm'), body: this.hm() })
+              .catch(() => { error(); toast(T('Allow notifications')); });
     else Native.cancel('alarm');
   },
   snooze() {
     this.snoozeAt = Date.now() + 5 * 60000;
-    Native.schedule({ id: 'snooze', seconds: 300, title: 'Alarm', body: 'Snooze' }).catch(() => {});
+    Native.schedule({ id: 'snooze', seconds: 300, title: T('Alarm'), body: T('Snooze 5 min') }).catch(() => {});
   },
   check(now) {
     if (this.snoozeAt && now.getTime() >= this.snoozeAt) { this.snoozeAt = 0; Ring.start('alarm'); return; }
@@ -1109,8 +1157,8 @@ const Timer = {
   start() {
     const ms = this.remaining();
     this.endAt = Date.now() + ms; this.left = 0;
-    Native.schedule({ id: 'timer', seconds: ms / 1000, title: 'Timer', body: "Time's up!" })
-          .catch(() => toast('Allow notifications'));
+    Native.schedule({ id: 'timer', seconds: ms / 1000, title: T('Timer'), body: T("Time's up!") })
+          .catch(() => toast(T('Allow notifications')));
   },
   pause() { this.left = this.remaining(); this.endAt = 0; Native.cancel('timer'); },
   clear() { this.digits = ''; this.left = 0; },
@@ -1184,12 +1232,12 @@ const SCR = {
       if (S.dial) {
         const sc = S.dial.length <= 10 ? 2 : 1;
         ctext(S.dial.slice(-20), 40, sc);
-        softBar2('Call', 'Clear');
+        softBar2(T('Call'), T('Clear'));
       } else {
-        ctext(fit(S.carrier, W - 4), 28, 2);
-        ctext(dateStr(), 48);
+        ctext(fit(carrierName(S.carrier), W - 4, 2), 28, 2);
+        ctext(dateStr(), S.lang === 'zh' ? 50 : 48);
         clockRibbon(clock2());
-        softBar('Go to', 'Menu', 'Setting');
+        softBar(T('Go to'), T('Menu'), T('Setting'));
       }
     },
     key(k) {
@@ -1207,9 +1255,9 @@ const SCR = {
   /* ---- 主選單 ---- */
   menu: {
     draw() {
-      titleBar('Menu');
-      listView(MENU, S.menuIdx, 23, 8);
-      softBar2('Select', 'Back');
+      titleBar(T('Menu'));
+      listView(MENU.map(m => ({ icon: m.icon, label: T(m.label) })), S.menuIdx, 23, 8);
+      softBar2(T('Select'), T('Back'));
     },
     key(k) {
       if (k === 'up')   { S.menuIdx = (S.menuIdx + MENU.length - 1) % MENU.length; beep(); }
@@ -1223,9 +1271,9 @@ const SCR = {
   /* ---- 訊息 ---- */
   messages: {
     draw() {
-      titleBar('Messages');
-      listView([{ label: 'Inbox (' + MESSAGES.length + ')' }, { label: 'Write message' }], S.listIdx, 23, 8);
-      softBar2('Select', 'Back');
+      titleBar(T('Messages'));
+      listView([{ label: T('Inbox') + ' (' + MESSAGES.length + ')' }, { label: T('Write message') }], S.listIdx, 23, 8);
+      softBar2(T('Select'), T('Back'));
     },
     key(k) {
       if (k === 'up' || k === 'down') { S.listIdx = (S.listIdx + 1) % 2; beep(); }
@@ -1240,9 +1288,9 @@ const SCR = {
 
   inbox: {
     draw() {
-      titleBar('Inbox');
+      titleBar(T('Inbox'));
       listView(MESSAGES.map(m => ({ label: m.from })), S.listIdx, 23, 8);
-      softBar2('Read', 'Back');
+      softBar2(T('Read'), T('Back'));
     },
     key(k) {
       if (k === 'up')   { S.listIdx = (S.listIdx + MESSAGES.length - 1) % MESSAGES.length; beep(); }
@@ -1262,7 +1310,7 @@ const SCR = {
       const lines = wrap(m.body, COLS);
       for (let i = 0; i < 8 && i + this.scroll < lines.length; i++)
         text(lines[i + this.scroll], 3, 23 + i * LH);
-      softBar2('Reply', 'Back');
+      softBar2(T('Reply'), T('Back'));
     },
     key(k) {
       const lines = wrap(MESSAGES[viewMsg].body, COLS);
@@ -1288,7 +1336,7 @@ const SCR = {
       const start = Math.max(0, lines.length - 9);
       for (let i = start; i < lines.length; i++)
         text(lines[i], 3, 13 + (i - start) * LH);
-      softBar2(Typer.text ? 'Send' : 'Abc', 'Clear');
+      softBar2(Typer.text ? T('Send') : 'Abc', T('Clear'));
     },
     key(k) {
       if (k === '#') { Typer.nextMode(); beep(); return; }
@@ -1300,12 +1348,12 @@ const SCR = {
         if (Native.on) {
           // 打開 iOS 的簡訊視窗，內容先填好，由使用者自己按傳送
           Native.sms(composeNum, Typer.text).then(r => {
-            if (r === 'sent') { toast('Message sent'); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900); }
-            else if (r === 'failed') { error(); toast('Send failed'); }
-          }).catch(() => { error(); toast('Cannot send'); });
+            if (r === 'sent') { toast(T('Message sent')); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900); }
+            else if (r === 'failed') { error(); toast(T('Send failed')); }
+          }).catch(() => { error(); toast(T('Cannot send')); });
           return;
         }
-        toast('Message sent'); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900);
+        toast(T('Message sent')); Typer.reset(''); setTimeout(() => { if (S.scr === 'compose') back(); }, 900);
         return;
       }
       if (k === 'end') home();
@@ -1316,16 +1364,16 @@ const SCR = {
   contacts: {
     enter() { loadContacts(); },
     draw() {
-      titleBar('Contacts');
+      titleBar(T('Contacts'));
       if (CONTACTS.length) {
         listView(CONTACTS.map(c => ({ label: c.name })), S.listIdx, 23, 6, LH_CJK);
       } else if (contactsState === 'denied') {
-        ctext('No access', 44);
-        ctext('Allow in Settings', 56);
+        ctext(T('No access'), 44);
+        ctext(T('Allow in Settings'), 56);
       } else {
-        ctext(contactsState === 'ok' ? 'No contacts' : 'Loading...', 50);
+        ctext(contactsState === 'ok' ? T('No contacts') : T('Loading...'), 50);
       }
-      softBar2(CONTACTS.length ? 'View' : '', 'Back');
+      softBar2(CONTACTS.length ? T('View') : '', T('Back'));
     },
     key(k) {
       if (k === 'soft2' || k === 'clear') { back(); return; }
@@ -1342,11 +1390,11 @@ const SCR = {
     draw() {
       const c = CONTACTS[viewContact];
       if (!c) { back(); return; }
-      titleBar('Details');
+      titleBar(T('Details'));
       const sc = tw(c.name, 2) <= W - 4 ? 2 : 1;
       ctext(fit(c.name, W - 4, sc), 34, sc);
       ctext(fit(c.num, W - 4), 60);
-      softBar2('Options', 'Back');
+      softBar2(T('Options'), T('Back'));
     },
     key(k) {
       const c = CONTACTS[viewContact];
@@ -1362,8 +1410,8 @@ const SCR = {
       const c = CONTACTS[viewContact];
       if (!c) { back(); return; }
       titleBar(fit(c.name, W - 6));
-      listView([{ label: 'Call' }, { label: 'Send message' }], S.listIdx, 23, 2, LH_CJK);
-      softBar2('Select', 'Back');
+      listView([{ label: T('Call') }, { label: T('Send message') }], S.listIdx, 23, 2, LH_CJK);
+      softBar2(T('Select'), T('Back'));
     },
     key(k) {
       const c = CONTACTS[viewContact];
@@ -1381,13 +1429,13 @@ const SCR = {
   /* ---- 通話記錄 ---- */
   calllog: {
     draw() {
-      titleBar('Call log');
+      titleBar(T('Call log'));
       const marks = { out: '>', in: '<', missed: '!' };
       if (CALLLOG.length)
         listView(CALLLOG.map(c => ({ label: marks[c.t] + ' ' + c.name, right: whenStr(c) })),
                  S.listIdx, 23, 6, LH_CJK);
-      else ctext('No calls', 50);
-      softBar2(CALLLOG.length ? 'Call' : '', 'Back');
+      else ctext(T('No calls'), 50);
+      softBar2(CALLLOG.length ? T('Call') : '', T('Back'));
     },
     key(k) {
       if (k === 'soft2' || k === 'clear') { back(); return; }
@@ -1402,11 +1450,11 @@ const SCR = {
   calling: {
     draw() {
       statusBar();
-      ctext('Calling...', 26);
+      ctext(T('Calling...'), 26);
       ctext(fit(callWho, W - 4), 40);
       const s = Math.floor((Date.now() - callStart) / 1000);
       ctext(String((s / 60) | 0).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'), 60, 2);
-      softBar2('', 'End');
+      softBar2('', T('End'));
     },
     key(k) { if (k === 'end' || k === 'soft2' || k === 'clear' || k === 'ok') { tone(440, .1); S.dial = ''; back(); } }
   },
@@ -1417,9 +1465,9 @@ const SCR = {
     reenter() { Snake.state = 'ready'; },
     draw() {
       Snake.draw();
-      if (Snake.state === 'ready')     softBar2('Start', 'Back');
-      else if (Snake.state === 'over') softBar2('Again', 'Back');
-      else                             softBar2('', 'Pause');
+      if (Snake.state === 'ready')     softBar2(T('Start'), T('Back'));
+      else if (Snake.state === 'over') softBar2(T('Again'), T('Back'));
+      else                             softBar2('', T('Pause'));
     },
     key(k) {
       if (Snake.state === 'run') {
@@ -1447,16 +1495,16 @@ const SCR = {
   clock: {
     items() {
       return [
-        { label: 'Clock' },
-        { label: 'Alarm', right: Alarm.on ? Alarm.hm() : 'Off' },
-        { label: 'Stopwatch', right: Stopwatch.run ? 'Run' : '' },
-        { label: 'Timer', right: Timer.endAt ? 'Run' : '' }
+        { label: T('Clock') },
+        { label: T('Alarm'), right: Alarm.on ? Alarm.hm() : T('Off') },
+        { label: T('Stopwatch'), right: Stopwatch.run ? T('Run') : '' },
+        { label: T('Timer'), right: Timer.endAt ? T('Run') : '' }
       ];
     },
     draw() {
-      titleBar('Clock');
+      titleBar(T('Clock'));
       listView(this.items(), S.listIdx, 23, 4, LH_CJK);
-      softBar2('Select', 'Back');
+      softBar2(T('Select'), T('Back'));
     },
     key(k) {
       if (k === 'up')   { S.listIdx = (S.listIdx + 3) % 4; beep(); }
@@ -1470,10 +1518,10 @@ const SCR = {
 
   clockview: {
     draw() {
-      titleBar('Clock');
+      titleBar(T('Clock'));
       ctext(clock2(), 40, 2);
       ctext(dateStr(), 66);
-      softBar2('', 'Back');
+      softBar2('', T('Back'));
     },
     key(k) { if (k === 'soft2' || k === 'clear' || k === 'ok') back(); if (k === 'end') home(); }
   },
@@ -1483,17 +1531,17 @@ const SCR = {
     entry: '',
     enter() { this.entry = ''; },
     draw() {
-      titleBar('Alarm');
+      titleBar(T('Alarm'));
       if (this.entry) {
         const e = (this.entry + '----').slice(0, 4);
         ctext(e.slice(0, 2) + ':' + e.slice(2), 36, 2);
-        ctext('Enter time', 62);
-        softBar2(this.entry.length === 4 ? 'Set' : '', 'Clear');
+        ctext(T('Enter time'), 62);
+        softBar2(this.entry.length === 4 ? T('Set') : '', T('Clear'));
       } else {
         ctext(Alarm.hm(), 36, 2);
-        ctext(Alarm.on ? 'Alarm on' : 'Alarm off', 62);
-        ctext('0-9: set time', 76);
-        softBar2(Alarm.on ? 'Off' : 'On', 'Back');
+        ctext(Alarm.on ? T('Alarm on') : T('Alarm off'), 62);
+        ctext(T('0-9: set time'), 76);
+        softBar2(Alarm.on ? T('Off') : T('On'), T('Back'));
       }
     },
     key(k) {
@@ -1514,10 +1562,10 @@ const SCR = {
         if (this.entry) {
           if (this.entry.length < 4) return;
           Alarm.set(+this.entry.slice(0, 2), +this.entry.slice(2), true);
-          this.entry = ''; blip(); toast('Alarm ' + Alarm.hm());
+          this.entry = ''; blip(); toast(T('Alarm') + ' ' + Alarm.hm());
         } else {
           Alarm.set(Alarm.h, Alarm.m, !Alarm.on); blip();
-          toast(Alarm.on ? 'Alarm on' : 'Alarm off');
+          toast(Alarm.on ? T('Alarm on') : T('Alarm off'));
         }
         return;
       }
@@ -1528,12 +1576,13 @@ const SCR = {
   /* 碼錶：左軟鍵開始／停止，OK 記一圈，右軟鍵在停止時歸零 */
   stopwatch: {
     draw() {
-      titleBar('Stopwatch');
+      titleBar(T('Stopwatch'));
       ctext(fmtMs(Stopwatch.elapsed(), true), 30, 2);
       Stopwatch.laps.slice(0, 3).forEach((t, i) =>
-        ctext('Lap ' + (Stopwatch.laps.length - i) + '  ' + fmtMs(t, true), 56 + i * LH));
-      softBar2(Stopwatch.run ? 'Stop' : 'Start',
-               !Stopwatch.run && Stopwatch.elapsed() ? 'Reset' : 'Back');
+        ctext((S.lang === 'zh' ? '第' + (Stopwatch.laps.length - i) + T('Lap')
+                               : 'Lap ' + (Stopwatch.laps.length - i)) + '  ' + fmtMs(t, true), 56 + i * lhNow()));
+      softBar2(Stopwatch.run ? T('Stop') : T('Start'),
+               !Stopwatch.run && Stopwatch.elapsed() ? T('Reset') : T('Back'));
     },
     key(k) {
       if (k === 'soft1') { Stopwatch.toggle(); blip(); return; }
@@ -1549,11 +1598,11 @@ const SCR = {
   /* 倒數計時：數字鍵輸入分秒（像微波爐，由右往左推），左軟鍵開始／暫停 */
   timer: {
     draw() {
-      titleBar('Timer');
+      titleBar(T('Timer'));
       ctext(fmtMs(Timer.remaining(), false), 34, 2);
-      ctext(Timer.endAt ? 'Running' : Timer.left ? 'Paused' : '0-9: set time', 62);
-      softBar2(Timer.endAt ? 'Pause' : Timer.remaining() ? 'Start' : '',
-               Timer.endAt ? 'Back' : Timer.remaining() ? 'Clear' : 'Back');
+      ctext(Timer.endAt ? T('Running') : Timer.left ? T('Paused') : T('0-9: set time'), 62);
+      softBar2(Timer.endAt ? T('Pause') : Timer.remaining() ? T('Start') : '',
+               Timer.endAt ? T('Back') : Timer.remaining() ? T('Clear') : T('Back'));
     },
     key(k) {
       if (/^[0-9]$/.test(k) && !Timer.endAt) { Timer.digit(k); beep(); return; }
@@ -1574,15 +1623,15 @@ const SCR = {
   ringing: {
     draw() {
       const blink = ((Date.now() / 500) | 0) % 2;
-      titleBar(Ring.kind === 'timer' ? 'Timer' : 'Alarm');
+      titleBar(Ring.kind === 'timer' ? T('Timer') : T('Alarm'));
       // 鈴鐺圖示
       bitmap(['0001000','0011100','0111110','0111110','0111110','1111111','0001000'], 60, 28);
       if (blink) invert(54, 24, 19, 15);
-      ctext(Ring.kind === 'timer' ? "Time's up!" : clock2(), 48, Ring.kind === 'timer' ? 1 : 2);
-      softBar2('Stop', Ring.kind === 'alarm' ? 'Snooze' : '');
+      ctext(Ring.kind === 'timer' ? T("Time's up!") : clock2(), 48, Ring.kind === 'timer' ? 1 : 2);
+      softBar2(T('Stop'), Ring.kind === 'alarm' ? T('Snooze') : '');
     },
     key(k) {
-      if (k === 'soft2' && Ring.kind === 'alarm') { Ring.stop(); Alarm.snooze(); toast('Snooze 5 min'); return; }
+      if (k === 'soft2' && Ring.kind === 'alarm') { Ring.stop(); Alarm.snooze(); toast(T('Snooze 5 min')); return; }
       if (k) Ring.stop();
     }
   },
@@ -1590,14 +1639,15 @@ const SCR = {
   /* ---- 計算機 ---- */
   calc: {
     draw() {
-      titleBar('Calculator');
+      titleBar(T('Calculator'));
       const line = (Calc.op ? Calc.op + ' ' : '') + Calc.cur;
       rtext(line.slice(-20), 32, line.length <= 10 ? 2 : 1);
       hline(56);
-      text('* = operator', 3, 62);
-      text('# = decimal', 3, 72);
-      text('OK = equals', 3, 82);
-      softBar2('=', 'Clear');
+      const cl = S.lang === 'zh' ? 13 : 10;
+      text(T('* = operator'), 3, 60);
+      text(T('# = decimal'), 3, 60 + cl);
+      text(T('OK = equals'), 3, 60 + cl * 2);
+      softBar2('=', T('Clear'));
     },
     key(k) {
       if (/^[0-9]$/.test(k)) { Calc.digit(k); beep(); return; }
@@ -1615,16 +1665,17 @@ const SCR = {
 
   /* ---- 手電筒 ---- */
   torch: {
-    enter() { Native.torch(true).catch(() => { error(); toast('No torch'); }); },
+    enter() { Native.torch(true).catch(() => { error(); toast(T('No torch')); }); },
     leave() { Native.torch(false).catch(() => {}); },
     draw() {
       const cx = W >> 1;
       for (let i = 0; i < 40; i++) rect(cx - i, 34 + i, 1 + i * 2, 1);   // 光束
       rect(cx - 7, 20, 14, 14);                                          // 燈頭
       rect(cx - 4, 15, 8, 5);
-      invert(0, 10, W, SOFT_LINE - 10);
-      ctext('TORCH ON', 1);
-      softBar2('', 'Off');
+      const top = S.lang === 'zh' ? 12 : 10;
+      invert(0, top, W, SOFT_LINE - top);
+      ctext(T('TORCH ON'), topY());
+      softBar2('', T('Off'));
     },
     key(k) { if (k) { this.leave(); back(); } }
   },
@@ -1632,17 +1683,19 @@ const SCR = {
   /* ---- 鈴聲編曲器 ---- */
   composer: {
     draw() {
-      titleBar('Composer');
+      titleBar(T('Composer'));
       if (!Composer.notes.length) {
-        ['1-7: notes  0: rest', '8/9: shorter/longer', '*: octave  #: sharp', 'Green/OK: play']
+        (S.lang === 'zh'
+          ? ['1-7 音符  0 休止符', '8/9 縮短／加長', '* 八度  # 升記號', '綠鍵/OK 播放']
+          : ['1-7: notes  0: rest', '8/9: shorter/longer', '*: octave  #: sharp', 'Green/OK: play'])
           .forEach((t, i) => text(t, 3, 26 + i * 12));
       } else {
         const lines = wrap(Composer.notes.map(n => Composer.token(n)).join(' ') + '█', COLS);
         const start = Math.max(0, lines.length - 8);
         for (let i = start; i < lines.length; i++) text(lines[i], 3, 23 + (i - start) * LH);
       }
-      softBar2(Composer.notes.length ? (Composer.playing() ? 'Stop' : 'Play') : '',
-               Composer.notes.length ? 'Clear' : 'Back');
+      softBar2(Composer.notes.length ? (Composer.playing() ? T('Stop') : T('Play')) : '',
+               Composer.notes.length ? T('Clear') : T('Back'));
     },
     key(k) {
       const l = Composer.last();
@@ -1669,18 +1722,19 @@ const SCR = {
   /* ---- 設定 ---- */
   settings: {
     draw() {
-      titleBar('Settings');
+      titleBar(T('Settings'));
       listView([
-        { label: 'Screen: ' + THEMES[S.theme].name },
-        { label: 'Carrier: ' + S.carrier },
-        { label: 'Sound: ' + (S.sound ? 'On' : 'Off') },
-        { label: 'Size: ' + SCALE + 'x' },
-        { label: 'About' }
+        { label: kv('Screen', T(THEMES[S.theme].name)) },
+        { label: kv('Carrier', carrierName(S.carrier)) },
+        { label: kv('Sound', S.sound ? T('On') : T('Off')) },
+        { label: kv('Size', SCALE + 'x') },
+        { label: kv('Language', S.lang === 'zh' ? '中文' : 'English') },
+        { label: T('About') }
       ], S.listIdx, 23, 8);
-      softBar2('Change', 'Back');
+      softBar2(T('Change'), T('Back'));
     },
     key(k) {
-      const n = 5;
+      const n = 6;
       if (k === 'up')   { S.listIdx = (S.listIdx + n - 1) % n; beep(); }
       if (k === 'down') { S.listIdx = (S.listIdx + 1) % n; beep(); }
       if (k === 'ok' || k === 'soft1' || k === 'right') {
@@ -1690,7 +1744,8 @@ const SCR = {
           S.carrier = CARRIERS[(CARRIERS.indexOf(S.carrier) + 1) % CARRIERS.length];
         if (S.listIdx === 2) S.sound = !S.sound;
         if (S.listIdx === 3) { SCALE = SCALE >= 5 ? 2 : SCALE + 1; applyScale(); }
-        if (S.listIdx === 4) go('about');
+        if (S.listIdx === 4) { S.lang = S.lang === 'zh' ? 'en' : 'zh'; applyLang(); }
+        if (S.listIdx === 5) go('about');
         save();
       }
       if (k === 'soft2' || k === 'clear') back();
@@ -1700,11 +1755,11 @@ const SCR = {
 
   about: {
     draw() {
-      titleBar('About');
+      titleBar(T('About'));
       ctext('Nokia 1280', 32, 2);
-      ctext('Web Launcher', 56);
-      ctext('128x112 mono', 70);
-      softBar2('', 'Back');
+      ctext(T('Web Launcher'), 56);
+      ctext(T('128x112 mono'), 70);
+      softBar2('', T('Back'));
     },
     key(k) { if (k) back(); }
   },
@@ -1733,11 +1788,11 @@ function doCall(who, num) {
   if (Native.on) {
     // 交給 iOS 撥號：系統會先問要不要撥，再切到電話 app。通話紀錄是示範資料，沒有號碼可撥
     const n = (num || '').replace(/[^0-9+]/g, '');
-    if (!n) { error(); toast('No number'); return; }
+    if (!n) { error(); toast(T('No number')); return; }
     blip(); S.dial = '';
     const known = CONTACTS.find(c => c.num.replace(/[^0-9+]/g, '') === n);
     Native.call(n).then(() => logCall(known ? known.name : who, n))
-                  .catch(() => { error(); toast('Cannot call'); });
+                  .catch(() => { error(); toast(T('Cannot call')); });
     return;
   }
   callWho = who; callStart = Date.now();
@@ -1815,7 +1870,7 @@ window.addEventListener('keyup', ev => {
 function save() {
   try {
     localStorage.setItem('n1280.cfg', JSON.stringify(
-      { theme: S.theme, sound: S.sound, scale: SCALE, carrier: S.carrier }));
+      { theme: S.theme, sound: S.sound, scale: SCALE, carrier: S.carrier, lang: S.lang }));
   } catch (e) {}
 }
 function load() {
@@ -1824,6 +1879,7 @@ function load() {
     if (typeof c.theme === 'number') S.theme = c.theme % THEMES.length;
     if (typeof c.sound === 'boolean') S.sound = c.sound;
     if (CARRIERS.indexOf(c.carrier) >= 0) S.carrier = c.carrier;
+    if (c.lang === 'zh' || c.lang === 'en') S.lang = c.lang;
     if (typeof c.scale === 'number') SCALE = Math.min(5, Math.max(2, c.scale));
   } catch (e) {}
 }
@@ -1835,8 +1891,8 @@ function loop(now) {
 
   frame();
   if (!S.power) {
-    ctext('Press any key', 46);
-    ctext('to power on', 58);
+    ctext(T('Press any key'), 46);
+    ctext(T('to power on'), 58);
   } else {
     SCR[S.scr].draw(now);
     drawToast();
@@ -1846,6 +1902,7 @@ function loop(now) {
 }
 
 load();
+applyLang();
 Alarm.load();
 Composer.load();
 applyScale();
