@@ -90,6 +90,8 @@ npm run sync   # 複製網頁檔到 www/ 並同步到 iOS 專案
 npm run open   # 用 Xcode 開啟，選自己的 Team 與 iPhone 後按 ⌘R
 ```
 
+第一次（或升級 Capacitor、改 `capacitor.config.json` 之後）才需要 `npm run sync`。平常改完 `index.html` 或 `fonts/` 直接在 Xcode 按 ⌘R 即可：App target 的建置階段「Sync Web Files」會在每次建置前把網頁檔複製到 `ios/App/App/public`。
+
 ## 授權
 
 MIT。開機鈴聲取自 Francisco Tárrega 的《Gran Vals》（1902，公有領域）。
