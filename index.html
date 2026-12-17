@@ -411,9 +411,19 @@ if (window.FontFace && document.fonts) {
     CJK.ready = true;
   }).catch(() => {});
 }
-/** 單一字元的前進寬度（未乘倍率）；5x7 字型沒有的字元才走 Cubic 11 */
-function charW(ch) {
-  if (GLYPHS[ch]) return CW;
+/** 這串字要不要整串用 Cubic 11 畫：
+ *  中文模式下一般大小的字全部用 Cubic 11；英文模式下只有含中文的字串才用，
+ *  讓同一行的中英文、數字大小一致。放大倍率的字（時鐘、撥號）與狀態列維持 5x7。 */
+let FORCE_5X7 = false;
+function useCubic(str, sc) {
+  if (!CJK.ready || FORCE_5X7 || (sc || 1) !== 1) return false;
+  if (S.lang === 'zh') return true;
+  for (const ch of str) if (!GLYPHS[ch]) return true;
+  return false;
+}
+/** 單一字元的前進寬度（未乘倍率）；cubic=false 時只有 5x7 沒有的字元才走 Cubic 11 */
+function charW(ch, cubic) {
+  if (GLYPHS[ch] && !cubic) return CW;
   if (!CJK.ready) return CW;                  // 字型還沒載入前先畫方框
   let w = CJK.widths[ch];
   if (w === undefined) {
@@ -427,8 +437,9 @@ function charW(ch) {
 /* --- 繪圖基本操作 --------------------------------------------------- */
 function tw(str, sc) {
   sc = sc || 1;
+  const cu = useCubic(str, sc);
   let w = 0;
-  for (const ch of str) w += charW(ch);
+  for (const ch of str) w += charW(ch, cu);
   return Math.max(0, w * sc - sc);
 }
 
@@ -442,13 +453,14 @@ function text(str, x, y, sc, xor) {
   sc = sc || 1;
   if (xor) { g.save(); g.globalCompositeOperation = 'difference'; g.fillStyle = '#fff'; }
   else g.fillStyle = '#000';
+  const cu = useCubic(str, sc);
   let cx = x;
   for (const ch of str) {
-    if (!GLYPHS[ch] && CJK.ready) {
+    if (CJK.ready && (cu || !GLYPHS[ch])) {
       g.font = (CJK_PX * sc) + 'px Cubic11';
       g.textBaseline = 'alphabetic';
       g.fillText(ch, cx, y + CJK.top * sc);
-      cx += charW(ch) * sc;
+      cx += charW(ch, cu) * sc;
       continue;
     }
     const gl = GLYPHS[ch] || MISSING;
@@ -466,9 +478,10 @@ function rtext(str, y, sc, xor) { text(str, W - 2 - tw(str, sc), y, sc, xor); }
 /** 截到 sc 倍率下 px 寬放得下的長度 */
 function fit(str, px, sc) {
   sc = sc || 1;
+  const cu = useCubic(str, sc);
   let out = '', w = 0;
   for (const ch of str) {
-    w += charW(ch) * sc;
+    w += charW(ch, cu) * sc;
     if (w - sc > px) break;
     out += ch;
   }
@@ -796,7 +809,7 @@ function statusBar() {
   box(107, 0, 16, 9);                        // 電池外框
   rect(123, 3, 2, 3);                        // 電池正極
   if (S.charging && ((Date.now() / 800) | 0) % 2) bitmap(BOLT, 113, 1);   // 充電中：閃電與百分比交替
-  else text(pct, 109, 1);
+  else { FORCE_5X7 = true; text(pct, 109, 1); FORCE_5X7 = false; }   // 電池框內空間小，固定用 5x7
 }
 
 /** 首頁的三個軟鍵；一般畫面只用左右兩個 */
@@ -810,7 +823,7 @@ function softBar2(l, r) { softBar(l, null, r); }
 
 function titleBar(t) {
   // 中文字身 11px，比 5x7 高，標題列加高到 12px 才裝得下
-  if (CJK.ready && [...t].some(ch => !GLYPHS[ch])) { ctext(t, 12); invert(0, 9, W, 12); }
+  if (useCubic(t)) { ctext(t, 12); invert(0, 9, W, 12); }
   else { ctext(t, 11); invert(0, 10, W, 10); }
 }
 
