@@ -122,13 +122,15 @@
     box-shadow:0 1px 0 rgba(255,255,255,.13) inset, 0 3px 8px rgba(0,0,0,.55);
     display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
     padding:6px;
+    touch-action:none;               /* 手指在上面滑動不要被當成捲動 */
   }
   .dpad button{
     border:0;background:transparent;cursor:pointer;padding:0;
     color:rgba(255,255,255,.30);
     font-size:clamp(9px,2.6vw,11px); line-height:1;
     display:flex;align-items:center;justify-content:center;
-    touch-action:manipulation; border-radius:8px;
+    touch-action:none; border-radius:8px;
+    pointer-events:none;             /* 觸控交給整個 .dpad 判斷 */
   }
   .dpad button:active,.dpad button.down{background:rgba(255,255,255,.14);color:#fff}
   .dpad .u{grid-area:1/2} .dpad .l{grid-area:2/1} .dpad .r{grid-area:2/3} .dpad .d{grid-area:3/2}
@@ -1831,12 +1833,64 @@ function keyUp(k) {
 }
 
 document.querySelectorAll('[data-k]').forEach(btn => {
+  if (btn.closest('#dpad')) return;           // 方向鍵另外處理，見下方
   const k = btn.dataset.k;
   btn.addEventListener('pointerdown', e => { e.preventDefault(); btn.classList.add('down'); keyDown(k); });
   btn.addEventListener('pointerup',   e => { e.preventDefault(); btn.classList.remove('down'); keyUp(k); });
   btn.addEventListener('pointerleave', () => btn.classList.remove('down'));
   btn.addEventListener('contextmenu', e => e.preventDefault());
 });
+
+/* 方向鍵：整個圓盤都是觸控區，四個角落和外框也算數。
+ * 按在中間 OK 框（外擴幾 px）內就是 OK，其餘依手指偏離中心的方向決定上下左右；
+ * 長按方向會自動連續移動，手指滑到別的方向也會跟著換。 */
+const dpad = document.getElementById('dpad');
+const dpadOk = dpad.querySelector('.ok');
+const REPEAT_DELAY = 380, REPEAT_EVERY = 110;
+let dpadTouch = null;   // { id, k, btn, timer }
+function dpadKeyAt(x, y) {
+  const o = dpadOk.getBoundingClientRect(), m = 4;
+  if (x >= o.left - m && x <= o.right + m && y >= o.top - m && y <= o.bottom + m) return 'ok';
+  const r = dpad.getBoundingClientRect();
+  const dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+}
+function dpadRelease() {
+  if (!dpadTouch) return;
+  clearTimeout(dpadTouch.timer); clearInterval(dpadTouch.timer);
+  dpadTouch.btn.classList.remove('down');
+}
+function dpadPress(id, k) {
+  dpadRelease();
+  const btn = dpad.querySelector('[data-k="' + k + '"]');
+  btn.classList.add('down');
+  dpadTouch = { id, k, btn, timer: null };
+  keyDown(k);
+  if (k !== 'ok') {
+    const t = dpadTouch;
+    t.timer = setTimeout(() => {
+      t.timer = setInterval(() => { if (S.power) press(k); }, REPEAT_EVERY);
+    }, REPEAT_DELAY);
+  }
+}
+dpad.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { dpad.setPointerCapture(e.pointerId); } catch (err) {}
+  dpadPress(e.pointerId, dpadKeyAt(e.clientX, e.clientY));
+});
+dpad.addEventListener('pointermove', e => {
+  if (!dpadTouch || dpadTouch.id !== e.pointerId || dpadTouch.k === 'ok') return;
+  const k = dpadKeyAt(e.clientX, e.clientY);
+  if (k !== 'ok' && k !== dpadTouch.k) dpadPress(e.pointerId, k);   // 滑到別的方向
+});
+const dpadEnd = e => {
+  if (!dpadTouch || dpadTouch.id !== e.pointerId) return;
+  e.preventDefault();
+  dpadRelease(); keyUp(dpadTouch.k); dpadTouch = null;
+};
+dpad.addEventListener('pointerup', dpadEnd);
+dpad.addEventListener('pointercancel', dpadEnd);
+dpad.addEventListener('contextmenu', e => e.preventDefault());
 
 const KEYS = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
