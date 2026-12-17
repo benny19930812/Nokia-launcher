@@ -72,7 +72,7 @@ iPhone 用 Safari 開啟後，點分享鈕 →「加入主畫面」，就會以�
 
 | 功能 | App 裡 |
 |---|---|
-| Contacts | 讀取 iPhone 通訊錄，中文名字用 12px 點陣字型顯示 |
+| Contacts | 讀取 iPhone 通訊錄，中文名字用 10px 點陣字型顯示 |
 | 撥號、簡訊 | 交給 iOS 撥號；簡訊打完會開系統簡訊視窗，內容已填好 |
 | Call log | 記錄從 App 撥出的電話（iOS 不開放讀系統通話紀錄） |
 | Torch | 打開閃光燈 |
@@ -92,4 +92,4 @@ npm run open   # 用 Xcode 開啟，選自己的 Team 與 iPhone 後按 ⌘R
 
 MIT。開機鈴聲取自 Francisco Tárrega 的《Gran Vals》（1902，公有領域）。
 
-中文點陣字型為 [俐方體11號（Cubic 11）](https://github.com/ACh-K/Cubic-11)，依 SIL Open Font License 1.1 授權，授權全文見 `fonts/OFL.txt`。
+中文點陣字型為 [Fusion Pixel 10px 台灣字形](https://github.com/TakWolf/fusion-pixel-font)，依 SIL Open Font License 1.1 授權，授權全文見 `fonts/OFL.txt`；它取用的上游字型授權放在 `fonts/licenses/`。

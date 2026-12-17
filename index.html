@@ -394,40 +394,25 @@ const CW = 6;    // 字身 5px + 字距 1px
 const LH = 9;    // 行高
 const COLS = Math.floor((W - 3) / CW);   // 每行可容納字數 = 20
 
-/* --- 中文等非 ASCII 字元：用 12px 點陣字型 Cubic 11（俐方體11號，SIL OFL 1.1，見 fonts/OFL.txt）---
- * 這套字型每一筆都落在像素格上，以 12px 繪製時不會產生灰階，二值化後依然完整。
- * 字身約 11px 高，比 5x7 高，含中文的那一行要用較高的行距（例如通訊錄的 LH_CJK）。 */
-const CJK_PX = 12;
-const LH_CJK = 13;
-const CJK = { ready: false, top: 0, widths: Object.create(null) };
+/* --- 中文等非 ASCII 字元：用 10px 點陣字型 Fusion Pixel（俐方像素 10px 台灣字形，SIL OFL 1.1，見 fonts/OFL.txt）---
+ * 這套字型每一筆都落在像素格上，以 10px 繪製時不會產生灰階，二值化後依然完整。
+ * 字身 9px 高（基線上 8px、下 1px），只比 5x7 高 2px：上緣比 5x7 高 1px，下緣多 1px。 */
+const CJK_PX = 10;
+const LH_CJK = 11;   // 字身 9px，反白列上下各留 1px
+const CJK = { ready: false, top: 7, widths: Object.create(null) };   // top：基線離 5x7 字頂的距離
 if (window.FontFace && document.fonts) {
-  new FontFace('Cubic11', 'url(fonts/Cubic_11.woff2)').load().then(face => {
+  new FontFace('PixelCJK', 'url(fonts/FusionPixel10_zh_tw.woff2)').load().then(face => {
     document.fonts.add(face);
-    g.save();
-    g.font = CJK_PX + 'px Cubic11';
-    // 讓中文字的上緣比 5x7 字高出 2px，兩種字的視覺中心大致對齊
-    CJK.top = Math.round(g.measureText('國').actualBoundingBoxAscent) - 2;
-    g.restore();
     CJK.ready = true;
   }).catch(() => {});
 }
-/** 這串字要不要整串用 Cubic 11 畫：
- *  中文模式下一般大小的字全部用 Cubic 11；英文模式下只有含中文的字串才用，
- *  讓同一行的中英文、數字大小一致。放大倍率的字（時鐘、撥號）與狀態列維持 5x7。 */
-let FORCE_5X7 = false;
-function useCubic(str, sc) {
-  if (!CJK.ready || FORCE_5X7 || (sc || 1) !== 1) return false;
-  if (S.lang === 'zh') return true;
-  for (const ch of str) if (!GLYPHS[ch]) return true;
-  return false;
-}
-/** 單一字元的前進寬度（未乘倍率）；cubic=false 時只有 5x7 沒有的字元才走 Cubic 11 */
-function charW(ch, cubic) {
-  if (GLYPHS[ch] && !cubic) return CW;
+/** 單一字元的前進寬度（未乘倍率）；5x7 字型沒有的字元才走中文點陣字型 */
+function charW(ch) {
+  if (GLYPHS[ch]) return CW;
   if (!CJK.ready) return CW;                  // 字型還沒載入前先畫方框
   let w = CJK.widths[ch];
   if (w === undefined) {
-    g.save(); g.font = CJK_PX + 'px Cubic11';
+    g.save(); g.font = CJK_PX + 'px PixelCJK';
     w = CJK.widths[ch] = Math.max(1, Math.round(g.measureText(ch).width));
     g.restore();
   }
@@ -437,9 +422,8 @@ function charW(ch, cubic) {
 /* --- 繪圖基本操作 --------------------------------------------------- */
 function tw(str, sc) {
   sc = sc || 1;
-  const cu = useCubic(str, sc);
   let w = 0;
-  for (const ch of str) w += charW(ch, cu);
+  for (const ch of str) w += charW(ch);
   return Math.max(0, w * sc - sc);
 }
 
@@ -453,14 +437,13 @@ function text(str, x, y, sc, xor) {
   sc = sc || 1;
   if (xor) { g.save(); g.globalCompositeOperation = 'difference'; g.fillStyle = '#fff'; }
   else g.fillStyle = '#000';
-  const cu = useCubic(str, sc);
   let cx = x;
   for (const ch of str) {
-    if (CJK.ready && (cu || !GLYPHS[ch])) {
-      g.font = (CJK_PX * sc) + 'px Cubic11';
+    if (!GLYPHS[ch] && CJK.ready) {
+      g.font = (CJK_PX * sc) + 'px PixelCJK';
       g.textBaseline = 'alphabetic';
       g.fillText(ch, cx, y + CJK.top * sc);
-      cx += charW(ch, cu) * sc;
+      cx += charW(ch) * sc;
       continue;
     }
     const gl = GLYPHS[ch] || MISSING;
@@ -478,10 +461,9 @@ function rtext(str, y, sc, xor) { text(str, W - 2 - tw(str, sc), y, sc, xor); }
 /** 截到 sc 倍率下 px 寬放得下的長度 */
 function fit(str, px, sc) {
   sc = sc || 1;
-  const cu = useCubic(str, sc);
   let out = '', w = 0;
   for (const ch of str) {
-    w += charW(ch, cu) * sc;
+    w += charW(ch) * sc;
     if (w - sc > px) break;
     out += ch;
   }
@@ -789,11 +771,11 @@ let SOFT_Y    = H - 9;         // 103（中文 102）
 /** 中文字身 11px，軟鍵列要往上移；清單行高也要加高 */
 function applyLang() {
   const zh = S.lang === 'zh';
-  SOFT_LINE = zh ? H - 14 : H - 11;
-  SOFT_Y    = zh ? H - 10 : H - 9;
+  SOFT_LINE = zh ? H - 12 : H - 11;       // 中文字下緣多 1px，分隔線往上 1px
+  SOFT_Y    = H - 9;
 }
 function lhNow() { return S.lang === 'zh' ? LH_CJK : LH; }
-/** 貼著螢幕最上緣的文字：中文字比 5x7 高 2px，要往下挪 */
+/** 貼著螢幕最上緣的文字：中文字上緣比 5x7 高 1px，要往下挪 */
 function topY() { return S.lang === 'zh' ? 2 : 1; }
 
 function statusBar() {
@@ -809,7 +791,7 @@ function statusBar() {
   box(107, 0, 16, 9);                        // 電池外框
   rect(123, 3, 2, 3);                        // 電池正極
   if (S.charging && ((Date.now() / 800) | 0) % 2) bitmap(BOLT, 113, 1);   // 充電中：閃電與百分比交替
-  else { FORCE_5X7 = true; text(pct, 109, 1); FORCE_5X7 = false; }   // 電池框內空間小，固定用 5x7
+  else text(pct, 109, 1);
 }
 
 /** 首頁的三個軟鍵；一般畫面只用左右兩個 */
@@ -822,8 +804,8 @@ function softBar(l, c, r) {
 function softBar2(l, r) { softBar(l, null, r); }
 
 function titleBar(t) {
-  // 中文字身 11px，比 5x7 高，標題列加高到 12px 才裝得下
-  if (useCubic(t)) { ctext(t, 12); invert(0, 9, W, 12); }
+  // 中文字身 9px，比 5x7 高，標題列往上加高 1px 才裝得下
+  if (CJK.ready && [...t].some(ch => !GLYPHS[ch])) { ctext(t, 11); invert(0, 9, W, 11); }
   else { ctext(t, 11); invert(0, 10, W, 10); }
 }
 
@@ -1248,7 +1230,7 @@ const SCR = {
         softBar2(T('Call'), T('Clear'));
       } else {
         ctext(fit(carrierName(S.carrier), W - 4, 2), 28, 2);
-        ctext(dateStr(), S.lang === 'zh' ? 50 : 48);
+        ctext(dateStr(), 48);
         clockRibbon(clock2());
         softBar(T('Go to'), T('Menu'), T('Setting'));
       }
@@ -1656,7 +1638,7 @@ const SCR = {
       const line = (Calc.op ? Calc.op + ' ' : '') + Calc.cur;
       rtext(line.slice(-20), 32, line.length <= 10 ? 2 : 1);
       hline(56);
-      const cl = S.lang === 'zh' ? 13 : 10;
+      const cl = lhNow();
       text(T('* = operator'), 3, 60);
       text(T('# = decimal'), 3, 60 + cl);
       text(T('OK = equals'), 3, 60 + cl * 2);
@@ -1685,7 +1667,7 @@ const SCR = {
       for (let i = 0; i < 40; i++) rect(cx - i, 34 + i, 1 + i * 2, 1);   // 光束
       rect(cx - 7, 20, 14, 14);                                          // 燈頭
       rect(cx - 4, 15, 8, 5);
-      const top = S.lang === 'zh' ? 12 : 10;
+      const top = S.lang === 'zh' ? 11 : 10;
       invert(0, top, W, SOFT_LINE - top);
       ctext(T('TORCH ON'), topY());
       softBar2('', T('Off'));
